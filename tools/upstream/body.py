@@ -88,8 +88,9 @@ After the merge, `main` deploys to AKS dev (aks-dev-image.yml); test and prod ar
 ```bash
 git switch -c upstream/librechat-{v} origin/main
 git remote add upstream https://github.com/{upstream}.git 2>/dev/null; git fetch upstream tag {v} --no-tags
-git merge --no-ff {v}
-# resolve, keeping our changes (README "Upgrading LibreChat", Confluence lists each one and why)
+tools/upstream/merge.sh {v}   # git merge, keeping .github ours
+# resolve, keeping our changes (README "Upgrading LibreChat", Confluence lists each one and why);
+# where a change can be librechat.yaml configuration instead of code, take upstream's file
 # set .github/upstream.json "version" to "{v}"
 git commit && git push -u origin upstream/librechat-{v}
 ```

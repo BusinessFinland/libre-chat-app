@@ -1,3 +1,6 @@
+const { sleep } = require('@librechat/agents');
+const { sendEvent, getAssistantRun } = require('@librechat/api');
+const { logger } = require('@librechat/data-schemas');
 const {
   Constants,
   StepTypes,
@@ -8,9 +11,8 @@ const {
 } = require('librechat-data-provider');
 const { retrieveAndProcessFile } = require('~/server/services/Files/process');
 const { processRequiredActions } = require('~/server/services/ToolService');
-const { createOnProgress, sendMessage, sleep } = require('~/server/utils');
 const { processMessages } = require('~/server/services/Threads');
-const { logger } = require('~/config');
+const { createOnProgress } = require('~/server/utils');
 
 /**
  * Implements the StreamRunManager functionality for managing the streaming
@@ -34,8 +36,10 @@ class StreamRunManager {
     /** @type {Run | null} */
     this.run = null;
 
-    /** @type {Express.Request} */
+    /** @type {ServerRequest} */
     this.req = fields.req;
+    /** The run's handle on the account cleanup barrier, for the work started without an await. */
+    this.assistantRun = getAssistantRun(fields.req);
     /** @type {Express.Response} */
     this.res = fields.res;
     /** @type {OpenAI} */
@@ -126,7 +130,7 @@ class StreamRunManager {
       conversationId: this.finalMessage.conversationId,
     };
 
-    sendMessage(this.res, contentData);
+    sendEvent(this.res, contentData);
   }
 
   /* <------------------ Misc. Helpers ------------------> */
@@ -291,7 +295,11 @@ class StreamRunManager {
     const deltaHandler = async (delta) => {
       for (const key in delta) {
         if (!Object.prototype.hasOwnProperty.call(data, key)) {
-          logger.warn(`Unhandled tool call key "${key}", delta: `, delta);
+          logger.warn('Unhandled tool call delta key', {
+            key,
+            toolCallType: type,
+            deltaKeys: Object.keys(delta),
+          });
           continue;
         }
 
@@ -302,7 +310,11 @@ class StreamRunManager {
 
           for (const d of delta[key]) {
             if (typeof d === 'object' && !Object.prototype.hasOwnProperty.call(d, 'index')) {
-              logger.warn('Expected an object with an \'index\' for array updates but got:', d);
+              logger.warn('Tool call array delta is missing an index', {
+                key,
+                toolCallType: type,
+                valueType: typeof d,
+              });
               continue;
             }
 
@@ -405,7 +417,10 @@ class StreamRunManager {
     const { delta, id: stepId } = event.data;
 
     if (!delta.step_details) {
-      logger.warn('Undefined or unhandled run step delta:', delta);
+      logger.warn('Undefined or unhandled run step delta', {
+        stepId,
+        deltaKeys: Object.keys(delta ?? {}),
+      });
       return;
     }
 
@@ -413,7 +428,11 @@ class StreamRunManager {
     const { tool_calls } = delta.step_details;
 
     if (!tool_calls) {
-      logger.warn('Unhandled run step details', delta.step_details);
+      logger.warn('Unhandled run step details', {
+        stepId,
+        stepDetailType: delta.step_details.type,
+        detailKeys: Object.keys(delta.step_details),
+      });
       return;
     }
 
@@ -427,7 +446,7 @@ class StreamRunManager {
 
       const toolCallDelta = toolCall[toolCall.type];
       const progressCallback = this.progressCallbacks.get(stepKey);
-      progressCallback(toolCallDelta);
+      this.assistantRun.track(progressCallback(toolCallDelta));
     }
   }
 
@@ -571,9 +590,9 @@ class StreamRunManager {
     let toolRun;
     try {
       toolRun = this.openai.beta.threads.runs.submitToolOutputsStream(
-        run.thread_id,
         run.id,
         {
+          thread_id: run.thread_id,
           tool_outputs,
           stream: true,
         },

@@ -1,33 +1,24 @@
+import { useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
+  QueryClient,
+  MutateOptions,
   UseQueryOptions,
   UseMutationResult,
   QueryObserverResult,
 } from '@tanstack/react-query';
+import type { MCPReinitializeResponse } from '../types/mcpServers';
 import { Constants, initialModelsConfig } from '../config';
-import { defaultOrderQuery } from '../types/assistants';
+import * as permissions from '../accessPermissions';
+import { ResourceType } from '../accessPermissions';
 import * as dataService from '../data-service';
 import * as m from '../types/mutations';
+import * as q from '../types/queries';
 import { QueryKeys } from '../keys';
 import * as s from '../schemas';
 import * as t from '../types';
 
-export const useAbortRequestWithMessage = (): UseMutationResult<
-  void,
-  Error,
-  { endpoint: string; abortKey: string; message: string }
-> => {
-  const queryClient = useQueryClient();
-  return useMutation(
-    ({ endpoint, abortKey, message }) =>
-      dataService.abortRequestWithMessage(endpoint, abortKey, message),
-    {
-      onSuccess: () => {
-        queryClient.invalidateQueries([QueryKeys.balance]);
-      },
-    },
-  );
-};
+export { hasPermissions } from '../accessPermissions';
 
 export const useGetSharedMessages = (
   shareId: string,
@@ -62,10 +53,7 @@ export const useGetSharedLinkQuery = (
       refetchOnReconnect: false,
       refetchOnMount: false,
       onSuccess: (data) => {
-        queryClient.setQueryData([QueryKeys.sharedLinks, conversationId], {
-          conversationId: data.conversationId,
-          shareId: data.shareId,
-        });
+        queryClient.setQueryData([QueryKeys.sharedLinks, conversationId], data);
       },
       ...config,
     },
@@ -86,18 +74,6 @@ export const useGetConversationByIdQuery = (
       ...config,
     },
   );
-};
-
-//This isn't ideal because its just a query and we're using mutation, but it was the only way
-//to make it work with how the Chat component is structured
-export const useGetConversationByIdMutation = (id: string): UseMutationResult<s.TConversation> => {
-  const queryClient = useQueryClient();
-  return useMutation(() => dataService.getConversationById(id), {
-    // onSuccess: (res: s.TConversation) => {
-    onSuccess: () => {
-      queryClient.invalidateQueries([QueryKeys.conversation, id]);
-    },
-  });
 };
 
 export const useUpdateMessageMutation = (
@@ -125,6 +101,52 @@ export const useUpdateMessageContentMutation = (
   );
 };
 
+/** Details from the previous credential cannot authorize a selected assistant while keys refresh. */
+async function invalidateUserKey(queryClient: QueryClient, name?: string): Promise<void> {
+  const keyScope = name == null ? [QueryKeys.name] : [QueryKeys.name, name];
+  const assistantScope = name == null || s.isAssistantsEndpoint(name);
+  const detailKey = name == null ? [QueryKeys.assistant] : [QueryKeys.assistant, name];
+  const listKey = name == null ? [QueryKeys.assistants] : [QueryKeys.assistants, name];
+  if (assistantScope) {
+    void queryClient.cancelQueries(detailKey);
+    void queryClient.cancelQueries(listKey);
+    void queryClient.invalidateQueries(detailKey, { refetchType: 'none' });
+    void queryClient.invalidateQueries(listKey, { refetchType: 'none' });
+  }
+  void queryClient.cancelQueries(keyScope);
+  const keys = queryClient.invalidateQueries(keyScope);
+  void queryClient.invalidateQueries([QueryKeys.models]);
+  void queryClient.invalidateQueries([QueryKeys.tokenConfig]);
+  await keys;
+  if (assistantScope) {
+    const endpoints = queryClient.getQueryData<t.TEndpointsConfig>([QueryKeys.endpoints]);
+    const credentialsReady = (endpoint: unknown): boolean => {
+      if (typeof endpoint !== 'string' || !endpoints?.[endpoint]) return false;
+      const config = endpoints[endpoint];
+      if (!config?.userProvide && !config?.userProvideURL) return true;
+      const key = queryClient.getQueryState<t.TCheckUserKeyResponse>([QueryKeys.name, endpoint]);
+      const expiry = key?.data?.expiresAt;
+      return (
+        key?.status === 'success' &&
+        !key.isInvalidated &&
+        !!expiry &&
+        (expiry === 'never' || new Date(expiry).getTime() > Date.now())
+      );
+    };
+    await queryClient.refetchQueries(
+      {
+        type: 'active',
+        predicate: (query) =>
+          (query.queryKey[0] === QueryKeys.assistant ||
+            query.queryKey[0] === QueryKeys.assistants) &&
+          (name == null || query.queryKey[1] === name) &&
+          credentialsReady(query.queryKey[1]),
+      },
+      { cancelRefetch: false },
+    );
+  }
+}
+
 export const useUpdateUserKeysMutation = (): UseMutationResult<
   t.TUser,
   unknown,
@@ -133,9 +155,7 @@ export const useUpdateUserKeysMutation = (): UseMutationResult<
 > => {
   const queryClient = useQueryClient();
   return useMutation((payload: t.TUpdateUserKeyRequest) => dataService.updateUserKey(payload), {
-    onSuccess: (data, variables) => {
-      queryClient.invalidateQueries([QueryKeys.name, variables.name]);
-    },
+    onSuccess: (_data, variables) => invalidateUserKey(queryClient, variables.name),
   });
 };
 
@@ -144,47 +164,71 @@ export const useClearConversationsMutation = (): UseMutationResult<unknown> => {
   return useMutation(() => dataService.clearAllConversations(), {
     onSuccess: () => {
       queryClient.invalidateQueries([QueryKeys.allConversations]);
+      queryClient.invalidateQueries([QueryKeys.pinnedConversations]);
+      queryClient.invalidateQueries([QueryKeys.conversationTags]);
     },
   });
 };
 
+type KeyRevocation = { name: string; input: unknown };
+type RevokeOptions = MutateOptions<unknown, unknown, unknown>;
+
+function revokeOptions(
+  options?: RevokeOptions,
+): MutateOptions<unknown, unknown, KeyRevocation> | undefined {
+  if (!options) return undefined;
+  const { onSuccess, onError, onSettled } = options;
+  return {
+    onSuccess:
+      onSuccess && ((data, variables, context) => onSuccess(data, variables.input, context)),
+    onError: onError && ((error, variables, context) => onError(error, variables.input, context)),
+    onSettled:
+      onSettled &&
+      ((data, error, variables, context) => onSettled(data, error, variables.input, context)),
+  };
+}
+
 export const useRevokeUserKeyMutation = (name: string): UseMutationResult<unknown> => {
   const queryClient = useQueryClient();
-  return useMutation(() => dataService.revokeUserKey(name), {
-    onSuccess: () => {
-      queryClient.invalidateQueries([QueryKeys.name, name]);
-      if (s.isAssistantsEndpoint(name)) {
-        queryClient.invalidateQueries([QueryKeys.assistants, name, defaultOrderQuery]);
-        queryClient.invalidateQueries([QueryKeys.assistantDocs]);
-        queryClient.invalidateQueries([QueryKeys.assistants]);
-        queryClient.invalidateQueries([QueryKeys.assistant]);
-        queryClient.invalidateQueries([QueryKeys.actions]);
-        queryClient.invalidateQueries([QueryKeys.tools]);
-      }
+  const mutation = useMutation<unknown, unknown, KeyRevocation>(
+    (variables) => dataService.revokeUserKey(variables.name),
+    {
+      onSuccess: (_data, variables) => {
+        const invalidated = invalidateUserKey(queryClient, variables.name);
+        if (s.isAssistantsEndpoint(variables.name)) {
+          queryClient.invalidateQueries([QueryKeys.assistantDocs]);
+          queryClient.invalidateQueries([QueryKeys.mcpTools]);
+          queryClient.invalidateQueries([QueryKeys.actions]);
+          queryClient.invalidateQueries([QueryKeys.tools]);
+        }
+        return invalidated;
+      },
     },
-  });
+  );
+  const { mutate: revoke, mutateAsync: revokeAsync } = mutation;
+  // Options can change before React Query starts the request; variables cannot.
+  const mutate = useCallback(
+    (input: unknown, options?: RevokeOptions) => revoke({ name, input }, revokeOptions(options)),
+    [name, revoke],
+  );
+  const mutateAsync = useCallback(
+    (input: unknown, options?: RevokeOptions) =>
+      revokeAsync({ name, input }, revokeOptions(options)),
+    [name, revokeAsync],
+  );
+  return { ...mutation, variables: mutation.variables?.input, mutate, mutateAsync };
 };
 
 export const useRevokeAllUserKeysMutation = (): UseMutationResult<unknown> => {
   const queryClient = useQueryClient();
   return useMutation(() => dataService.revokeAllUserKeys(), {
     onSuccess: () => {
-      queryClient.invalidateQueries([QueryKeys.name]);
-      queryClient.invalidateQueries([
-        QueryKeys.assistants,
-        s.EModelEndpoint.assistants,
-        defaultOrderQuery,
-      ]);
-      queryClient.invalidateQueries([
-        QueryKeys.assistants,
-        s.EModelEndpoint.azureAssistants,
-        defaultOrderQuery,
-      ]);
+      const invalidated = invalidateUserKey(queryClient);
       queryClient.invalidateQueries([QueryKeys.assistantDocs]);
-      queryClient.invalidateQueries([QueryKeys.assistants]);
-      queryClient.invalidateQueries([QueryKeys.assistant]);
+      queryClient.invalidateQueries([QueryKeys.mcpTools]);
       queryClient.invalidateQueries([QueryKeys.actions]);
       queryClient.invalidateQueries([QueryKeys.tools]);
+      return invalidated;
     },
   });
 };
@@ -200,6 +244,24 @@ export const useGetModelsQuery = (
     staleTime: Infinity,
     ...config,
   });
+};
+
+export const useGetEndpointModelsQuery = (
+  endpoint: string,
+  config?: UseQueryOptions<t.TModelsConfig>,
+): QueryObserverResult<t.TModelsConfig> => {
+  return useQuery<t.TModelsConfig>(
+    [QueryKeys.models, endpoint],
+    () => dataService.getModels(endpoint),
+    {
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
+      staleTime: Infinity,
+      ...config,
+      enabled: endpoint.length > 0 && config?.enabled !== false,
+    },
+  );
 };
 
 export const useCreatePresetMutation = (): UseMutationResult<
@@ -226,20 +288,6 @@ export const useDeletePresetMutation = (): UseMutationResult<
   return useMutation((payload: s.TPreset | undefined) => dataService.deletePreset(payload), {
     onSuccess: () => {
       queryClient.invalidateQueries([QueryKeys.presets]);
-    },
-  });
-};
-
-export const useUpdateTokenCountMutation = (): UseMutationResult<
-  t.TUpdateTokenCountResponse,
-  unknown,
-  { text: string },
-  unknown
-> => {
-  const queryClient = useQueryClient();
-  return useMutation(({ text }: { text: string }) => dataService.updateTokenCount(text), {
-    onSuccess: () => {
-      queryClient.invalidateQueries([QueryKeys.tokenCount]);
     },
   });
 };
@@ -304,21 +352,6 @@ export const useResetPasswordMutation = (): UseMutationResult<
   return useMutation((payload: t.TResetPassword) => dataService.resetPassword(payload));
 };
 
-export const useAvailablePluginsQuery = <TData = s.TPlugin[]>(
-  config?: UseQueryOptions<s.TPlugin[], unknown, TData>,
-): QueryObserverResult<TData> => {
-  return useQuery<s.TPlugin[], unknown, TData>(
-    [QueryKeys.availablePlugins],
-    () => dataService.getAvailablePlugins(),
-    {
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-      refetchOnMount: false,
-      ...config,
-    },
-  );
-};
-
 export const useUpdateUserPluginsMutation = (
   _options?: m.UpdatePluginAuthOptions,
 ): UseMutationResult<t.TUser, unknown, t.TUpdateUserPlugins, unknown> => {
@@ -329,6 +362,38 @@ export const useUpdateUserPluginsMutation = (
     onSuccess: (...args) => {
       queryClient.invalidateQueries([QueryKeys.user]);
       onSuccess?.(...args);
+      if (args[1]?.action === 'uninstall' && args[1]?.pluginKey?.startsWith(Constants.mcp_prefix)) {
+        const serverName = args[1]?.pluginKey?.substring(Constants.mcp_prefix.length);
+        queryClient.invalidateQueries([QueryKeys.mcpAuthValues, serverName]);
+      }
+    },
+  });
+};
+
+export const useReinitializeMCPServerMutation = (): UseMutationResult<
+  MCPReinitializeResponse,
+  unknown,
+  string,
+  unknown
+> => {
+  const queryClient = useQueryClient();
+  return useMutation((serverName: string) => dataService.reinitializeMCPServer(serverName), {
+    onSuccess: () => {
+      queryClient.invalidateQueries([QueryKeys.mcpTools]);
+    },
+  });
+};
+
+export const useCancelMCPOAuthMutation = (): UseMutationResult<
+  m.CancelMCPOAuthResponse,
+  unknown,
+  string,
+  unknown
+> => {
+  const queryClient = useQueryClient();
+  return useMutation((serverName: string) => dataService.cancelMCPOAuth(serverName), {
+    onSuccess: () => {
+      queryClient.invalidateQueries([QueryKeys.mcpConnectionStatus]);
     },
   });
 };
@@ -346,4 +411,178 @@ export const useGetCustomConfigSpeechQuery = (
       ...config,
     },
   );
+};
+
+export const useUpdateFeedbackMutation = (
+  conversationId: string,
+  messageId: string,
+): UseMutationResult<t.TUpdateFeedbackResponse, Error, t.TUpdateFeedbackRequest> => {
+  const queryClient = useQueryClient();
+  return useMutation(
+    (payload: t.TUpdateFeedbackRequest) =>
+      dataService.updateFeedback(conversationId, messageId, payload),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries([QueryKeys.messages, messageId]);
+      },
+    },
+  );
+};
+
+export const useSearchPrincipalsQuery = (
+  params: q.PrincipalSearchParams,
+  config?: UseQueryOptions<q.PrincipalSearchResponse>,
+): QueryObserverResult<q.PrincipalSearchResponse> => {
+  return useQuery<q.PrincipalSearchResponse>(
+    [QueryKeys.principalSearch, params],
+    () => dataService.searchPrincipals(params),
+    {
+      enabled: !!params.q && params.q.length >= 2,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
+      staleTime: 30000,
+      ...config,
+    },
+  );
+};
+
+export const useGetAccessRolesQuery = (
+  resourceType: ResourceType,
+  config?: UseQueryOptions<q.AccessRolesResponse>,
+): QueryObserverResult<q.AccessRolesResponse> => {
+  return useQuery<q.AccessRolesResponse>(
+    [QueryKeys.accessRoles, resourceType],
+    () => dataService.getAccessRoles(resourceType),
+    {
+      enabled: !!resourceType,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
+      staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+      ...config,
+    },
+  );
+};
+
+export const useGetResourcePermissionsQuery = (
+  resourceType: ResourceType,
+  resourceId: string,
+  config?: UseQueryOptions<permissions.TGetResourcePermissionsResponse>,
+): QueryObserverResult<permissions.TGetResourcePermissionsResponse> => {
+  return useQuery<permissions.TGetResourcePermissionsResponse>(
+    [QueryKeys.resourcePermissions, resourceType, resourceId],
+    () => dataService.getResourcePermissions(resourceType, resourceId),
+    {
+      enabled: !!resourceType && !!resourceId,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
+      staleTime: 2 * 60 * 1000, // Cache for 2 minutes
+      ...config,
+    },
+  );
+};
+
+export const useUpdateResourcePermissionsMutation = (): UseMutationResult<
+  permissions.TUpdateResourcePermissionsResponse,
+  Error,
+  {
+    resourceType: ResourceType;
+    resourceId: string;
+    data: permissions.TUpdateResourcePermissionsRequest;
+  }
+> => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ resourceType, resourceId, data }) =>
+      dataService.updateResourcePermissions(resourceType, resourceId, data),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: [QueryKeys.accessRoles, variables.resourceType],
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: [QueryKeys.resourcePermissions, variables.resourceType, variables.resourceId],
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: [QueryKeys.effectivePermissions, variables.resourceType, variables.resourceId],
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: [QueryKeys.effectivePermissions, 'all', variables.resourceType],
+      });
+    },
+  });
+};
+
+export const useGetEffectivePermissionsQuery = (
+  resourceType: ResourceType,
+  resourceId: string,
+  config?: UseQueryOptions<permissions.TEffectivePermissionsResponse>,
+): QueryObserverResult<permissions.TEffectivePermissionsResponse> => {
+  return useQuery<permissions.TEffectivePermissionsResponse>({
+    queryKey: [QueryKeys.effectivePermissions, resourceType, resourceId],
+    queryFn: () => dataService.getEffectivePermissions(resourceType, resourceId),
+    enabled: !!resourceType && !!resourceId,
+    refetchOnWindowFocus: false,
+    staleTime: 30000,
+    ...config,
+  });
+};
+
+export const useGetAllEffectivePermissionsQuery = (
+  resourceType: ResourceType,
+  config?: UseQueryOptions<permissions.TAllEffectivePermissionsResponse>,
+): QueryObserverResult<permissions.TAllEffectivePermissionsResponse> => {
+  return useQuery<permissions.TAllEffectivePermissionsResponse>({
+    queryKey: [QueryKeys.effectivePermissions, 'all', resourceType],
+    queryFn: () => dataService.getAllEffectivePermissions(resourceType),
+    enabled: !!resourceType,
+    refetchOnWindowFocus: false,
+    staleTime: 30000,
+    ...config,
+  });
+};
+
+export const useGetAgentApiKeysQuery = (
+  config?: UseQueryOptions<t.TAgentApiKeyListResponse>,
+): QueryObserverResult<t.TAgentApiKeyListResponse> => {
+  return useQuery<t.TAgentApiKeyListResponse>(
+    [QueryKeys.agentApiKeys],
+    () => dataService.getAgentApiKeys(),
+    {
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
+      ...config,
+    },
+  );
+};
+
+export const useCreateAgentApiKeyMutation = (): UseMutationResult<
+  t.TAgentApiKeyCreateResponse,
+  unknown,
+  t.TAgentApiKeyCreateRequest
+> => {
+  const queryClient = useQueryClient();
+  return useMutation(
+    (payload: t.TAgentApiKeyCreateRequest) => dataService.createAgentApiKey(payload),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries([QueryKeys.agentApiKeys]);
+      },
+    },
+  );
+};
+
+export const useDeleteAgentApiKeyMutation = (): UseMutationResult<void, unknown, string> => {
+  const queryClient = useQueryClient();
+  return useMutation((id: string) => dataService.deleteAgentApiKey(id), {
+    onSuccess: () => {
+      queryClient.invalidateQueries([QueryKeys.agentApiKeys]);
+    },
+  });
 };

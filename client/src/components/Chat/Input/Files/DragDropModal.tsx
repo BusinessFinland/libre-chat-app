@@ -1,93 +1,115 @@
 import React, { useMemo } from 'react';
-import { EModelEndpoint, EToolResources } from 'librechat-data-provider';
-import { FileSearch, ImageUpIcon } from 'lucide-react';
-import OGDialogTemplate from '~/components/ui/OGDialogTemplate';
-import { useGetEndpointsQuery } from '~/data-provider';
-import useLocalize from '~/hooks/useLocalize';
-import { OGDialog } from '~/components/ui';
+import { useRecoilValue } from 'recoil';
+import { OGDialog, OGDialogTemplate } from '@librechat/client';
+import {
+  FileSearch,
+  ImageUpIcon,
+  FileType2Icon,
+  FileImageIcon,
+  TerminalSquareIcon,
+} from 'lucide-react';
+import {
+  Constants,
+  Providers,
+  EToolResources,
+  EModelEndpoint,
+  isDocumentSupportedProvider,
+} from 'librechat-data-provider';
+import {
+  useLocalize,
+  useUploadOptions,
+  useFileUploadRouter,
+  useAgentToolPermissions,
+} from '~/hooks';
+import { useDragDropContext, useUploadModalContext } from '~/Providers';
+import { ephemeralAgentByConvoId } from '~/store';
 
-interface DragDropModalProps {
-  onOptionSelect: (option: string | undefined) => void;
-  files: File[];
-  isVisible: boolean;
-  setShowModal: (showModal: boolean) => void;
-}
-
-interface FileOption {
-  label: string;
-  value?: EToolResources;
-  icon: React.JSX.Element;
-  condition?: boolean;
-}
-
-const DragDropModal = ({ onOptionSelect, setShowModal, files, isVisible }: DragDropModalProps) => {
+const DragDropModal = () => {
   const localize = useLocalize();
-  const { data: endpointsConfig } = useGetEndpointsQuery();
-  const capabilities = useMemo(
-    () => endpointsConfig?.[EModelEndpoint.agents]?.capabilities ?? [],
-    [endpointsConfig],
+  const { isVisible, files, closeModal } = useUploadModalContext();
+  const { conversationId, agentId, endpoint, endpointType, useResponsesApi } = useDragDropContext();
+  const ephemeralAgent = useRecoilValue(
+    ephemeralAgentByConvoId(conversationId ?? Constants.NEW_CONVO),
   );
+  const { provider } = useAgentToolPermissions(agentId, ephemeralAgent);
+  const { getOptions } = useUploadOptions();
+  const routeFiles = useFileUploadRouter();
 
-  const options = useMemo(() => {
-    const _options: FileOption[] = [
-      {
-        label: localize('com_ui_upload_image_input'),
-        value: undefined,
-        icon: <ImageUpIcon className="icon-md" />,
-        condition: files.every((file) => file.type?.startsWith('image/')),
-      },
-    ];
-    for (const capability of capabilities) {
-      if (capability === EToolResources.file_search) {
-        _options.push({
-          label: localize('com_ui_upload_file_search'),
-          value: EToolResources.file_search,
-          icon: <FileSearch className="icon-md" />,
-        });
-        /*
-      } else if (capability === EToolResources.execute_code) {
-        _options.push({
-          label: localize('com_ui_upload_code_files'),
-          value: EToolResources.execute_code,
-          icon: <TerminalSquareIcon className="icon-md" />,
-        });
-      } else if (capability === EToolResources.ocr) {
-        _options.push({
-          label: localize('com_ui_upload_ocr_text'),
-          value: EToolResources.ocr,
-          icon: <FileType2Icon className="icon-md" />,
-        });
-      */
-      }
+  const isProviderDocSupported = useMemo(() => {
+    let currentProvider = (provider || endpoint) ?? '';
+    if (currentProvider.toLowerCase() === Providers.OPENROUTER) {
+      currentProvider = Providers.OPENROUTER;
     }
+    const isAzureWithResponsesApi =
+      (currentProvider === EModelEndpoint.azureOpenAI ||
+        endpointType === EModelEndpoint.azureOpenAI) &&
+      useResponsesApi === true;
+    return (
+      isDocumentSupportedProvider(endpointType) ||
+      isDocumentSupportedProvider(currentProvider) ||
+      isAzureWithResponsesApi
+    );
+  }, [provider, endpoint, endpointType, useResponsesApi]);
 
-    return _options;
-  }, [capabilities, files, localize]);
+  const getOptionMeta = (value: EToolResources | undefined) => {
+    switch (value) {
+      case EToolResources.file_search:
+        return {
+          label: localize('com_ui_upload_file_search'),
+          icon: <FileSearch className="icon-md" />,
+        };
+      case EToolResources.execute_code:
+        return {
+          label: localize('com_ui_upload_code_environment'),
+          icon: <TerminalSquareIcon className="icon-md" />,
+        };
+      case EToolResources.context:
+        return {
+          label: localize('com_ui_upload_ocr_text'),
+          icon: <FileType2Icon className="icon-md" />,
+        };
+      default:
+        return isProviderDocSupported
+          ? {
+              label: localize('com_ui_upload_provider'),
+              icon: <FileImageIcon className="icon-md" />,
+            }
+          : {
+              label: localize('com_ui_upload_image_input'),
+              icon: <ImageUpIcon className="icon-md" />,
+            };
+    }
+  };
+
+  const options = useMemo(() => getOptions(files), [getOptions, files]);
 
   if (!isVisible) {
     return null;
   }
 
   return (
-    <OGDialog open={isVisible} onOpenChange={setShowModal}>
+    <OGDialog open={isVisible} onOpenChange={(open) => !open && closeModal()}>
       <OGDialogTemplate
         title={localize('com_ui_upload_type')}
-        className="w-11/12 sm:w-[440px] md:w-[400px] lg:w-[360px]"
+        className="w-11/12 sm:w-[min(27.5rem,90vw)] md:w-[min(25rem,90vw)] lg:w-[min(22.5rem,90vw)]"
         main={
           <div className="flex flex-col gap-2">
-            {options.map(
-              (option, index) =>
-                option.condition !== false && (
-                  <button
-                    key={index}
-                    onClick={() => onOptionSelect(option.value)}
-                    className="flex items-center gap-2 rounded-lg p-2 hover:bg-surface-active-alt"
-                  >
-                    {option.icon}
-                    <span>{option.label}</span>
-                  </button>
-                ),
-            )}
+            {options.map((value) => {
+              const { label, icon } = getOptionMeta(value);
+              return (
+                <button
+                  key={value ?? 'provider'}
+                  onClick={() => {
+                    routeFiles(files, value);
+                    closeModal();
+                  }}
+                  className="hover:bg-surface-active-alt flex items-center gap-2 rounded-lg p-2"
+                >
+                  {icon}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
         }
       />

@@ -1,30 +1,32 @@
-import download from 'downloadjs';
 import { useCallback } from 'react';
-import exportFromJSON from 'export-from-json';
-import { useQueryClient } from '@tanstack/react-query';
-import {
-  QueryKeys,
-  ContentTypes,
-  ToolCallTypes,
-  imageGenTools,
-  isImageVisionTool,
-} from 'librechat-data-provider';
-import type {
-  TMessage,
-  TPreset,
-  TConversation,
-  TMessageContentParts,
-} from 'librechat-data-provider';
-import useBuildMessageTree from '~/hooks/Messages/useBuildMessageTree';
-import { useScreenshot } from '~/hooks/ScreenshotContext';
-import { cleanupPreset, buildTree } from '~/utils';
 import { useParams } from 'react-router-dom';
+import { useToastContext } from '@librechat/client';
+import { useQueryClient } from '@tanstack/react-query';
+import { buildTree, Constants, dataService, QueryKeys } from 'librechat-data-provider';
+import type { TConversation, TMessage, TPreset } from 'librechat-data-provider';
+import {
+  ScreenshotLimitError,
+  ScreenshotTargetError,
+  useScreenshot,
+} from '~/hooks/ScreenshotContext';
+import useBuildMessageTree from '~/hooks/Messages/useBuildMessageTree';
+import { isUnacknowledgedUserMessage } from '~/utils/messages';
+import { importWithRecovery } from '~/lib/assets/lazy';
+import { NotificationSeverity } from '~/common';
+import { formatMessageText } from './format';
+import { cleanupPreset } from '~/utils';
+import { useLocalize } from '~/hooks';
 
 type ExportValues = {
   fieldName: string;
   fieldValues: string[];
 };
 type ExportEntries = ExportValues[];
+
+/** Export and download helpers load on first use, since most sessions never export. */
+const loadDownload = () => importWithRecovery(() => import('downloadjs')).then((m) => m.default);
+const loadExportFromJSON = () =>
+  importWithRecovery(() => import('export-from-json')).then((m) => m.default);
 
 export default function useExportConversation({
   conversation,
@@ -42,138 +44,119 @@ export default function useExportConversation({
   recursive: boolean | 'indeterminate';
 }) {
   const queryClient = useQueryClient();
-  const { captureScreenshot } = useScreenshot();
+  const { showToast } = useToastContext();
+  const { captureScreenshot, screenshotTargetRef } = useScreenshot();
   const buildMessageTree = useBuildMessageTree();
+  const localize = useLocalize();
 
   const { conversationId: paramId } = useParams();
 
-  const getMessageTree = useCallback(() => {
-    const queryParam = paramId === 'new' ? paramId : conversation?.conversationId ?? paramId ?? '';
-    const messages = queryClient.getQueryData<TMessage[]>([QueryKeys.messages, queryParam]) ?? [];
+  const screenshotConversationId =
+    paramId === 'new' ? paramId : (conversation?.conversationId ?? paramId ?? '');
+  const getCachedMessages = useCallback(() => {
+    return (
+      queryClient.getQueryData<TMessage[]>([QueryKeys.messages, screenshotConversationId]) ?? []
+    );
+  }, [screenshotConversationId, queryClient]);
+
+  const getMessageTree = useCallback(async () => {
+    const conversationId = conversation?.conversationId;
+    if (
+      !conversationId ||
+      conversationId === Constants.NEW_CONVO ||
+      conversationId === Constants.PENDING_CONVO ||
+      conversationId === Constants.SEARCH
+    ) {
+      throw new Error('Conversation is unavailable for export');
+    }
+    const messages = await dataService.getMessagesByConvoId(conversationId);
     const dataTree = buildTree({ messages });
-    return dataTree?.length === 0 ? null : dataTree ?? null;
-  }, [paramId, conversation?.conversationId, queryClient]);
+    return dataTree?.length === 0 ? null : (dataTree ?? null);
+  }, [conversation?.conversationId]);
 
-  const getMessageText = (message: TMessage | undefined, format = 'text') => {
-    if (!message) {
-      return '';
+  const screenshotWouldExposePrivateText = () =>
+    getCachedMessages().some(
+      (message) => message.privacyRevision != null || isUnacknowledgedUserMessage(message),
+    );
+
+  const refuseUnsafeScreenshot = () => {
+    if (!screenshotWouldExposePrivateText()) {
+      return false;
     }
-
-    const formatText = (sender: string, text: string) => {
-      if (format === 'text') {
-        return `>> ${sender}:\n${text}`;
-      }
-      return `**${sender}**\n${text}`;
-    };
-
-    if (!message.content) {
-      return formatText(message.sender || '', message.text);
-    }
-
-    return message.content
-      .map((content) => getMessageContent(message.sender || '', content))
-      .map((text) => {
-        return formatText(text[0], text[1]);
-      })
-      .join('\n\n\n');
-  };
-
-  /**
-   * Format and return message texts according to the type of content.
-   * Currently, content whose type is `TOOL_CALL` basically returns JSON as is.
-   * In the future, different formatted text may be returned for each type.
-   */
-  const getMessageContent = (sender: string, content?: TMessageContentParts): string[] => {
-    if (!content) {
-      return [];
-    }
-
-    if (content.type === ContentTypes.ERROR) {
-      // ERROR
-      return [sender, content[ContentTypes.TEXT].value];
-    }
-
-    if (content.type === ContentTypes.TEXT) {
-      // TEXT
-      const textPart = content[ContentTypes.TEXT];
-      const text = typeof textPart === 'string' ? textPart : textPart.value;
-      return [sender, text];
-    }
-
-    if (content.type === ContentTypes.TOOL_CALL) {
-      const type = content[ContentTypes.TOOL_CALL].type;
-
-      if (type === ToolCallTypes.CODE_INTERPRETER) {
-        // CODE_INTERPRETER
-        const toolCall = content[ContentTypes.TOOL_CALL];
-        const code_interpreter = toolCall[ToolCallTypes.CODE_INTERPRETER];
-        return ['Code Interpreter', JSON.stringify(code_interpreter)];
-      }
-
-      if (type === ToolCallTypes.RETRIEVAL) {
-        // RETRIEVAL
-        const toolCall = content[ContentTypes.TOOL_CALL];
-        return ['Retrieval', JSON.stringify(toolCall)];
-      }
-
-      if (
-        type === ToolCallTypes.FUNCTION &&
-        imageGenTools.has(content[ContentTypes.TOOL_CALL].function.name)
-      ) {
-        // IMAGE_GENERATION
-        const toolCall = content[ContentTypes.TOOL_CALL];
-        return ['Tool', JSON.stringify(toolCall)];
-      }
-
-      if (type === ToolCallTypes.FUNCTION) {
-        // IMAGE_VISION
-        const toolCall = content[ContentTypes.TOOL_CALL];
-        if (isImageVisionTool(toolCall)) {
-          return ['Tool', JSON.stringify(toolCall)];
-        }
-        return ['Tool', JSON.stringify(toolCall)];
-      }
-    }
-
-    if (content.type === ContentTypes.IMAGE_FILE) {
-      // IMAGE
-      const imageFile = content[ContentTypes.IMAGE_FILE];
-      return ['Image', JSON.stringify(imageFile)];
-    }
-
-    return [sender, JSON.stringify(content)];
+    showToast({
+      message: localize('com_nav_export_screenshot_private_text'),
+      severity: NotificationSeverity.ERROR,
+      showIcon: true,
+    });
+    return true;
   };
 
   const exportScreenshot = async () => {
-    let data;
+    if (refuseUnsafeScreenshot()) {
+      return;
+    }
+    const target = screenshotTargetRef?.current;
+    let data: Blob;
     try {
-      data = await captureScreenshot();
+      data = await captureScreenshot(
+        (node) =>
+          node === target &&
+          node.dataset.conversationId === screenshotConversationId &&
+          !screenshotWouldExposePrivateText(),
+      );
+      if (
+        !target?.isConnected ||
+        screenshotTargetRef?.current !== target ||
+        target.dataset.conversationId !== screenshotConversationId
+      ) {
+        throw new ScreenshotTargetError();
+      }
     } catch (err) {
+      if (refuseUnsafeScreenshot()) {
+        return;
+      }
       console.error('Failed to capture screenshot');
-      return console.error(err);
+      showToast({
+        message: localize(
+          err instanceof ScreenshotLimitError
+            ? 'com_nav_export_screenshot_too_large'
+            : 'com_nav_export_screenshot_error',
+        ),
+        severity: NotificationSeverity.ERROR,
+        showIcon: true,
+      });
+      return;
+    }
+    const download = await loadDownload();
+    if (refuseUnsafeScreenshot()) {
+      return;
     }
     download(data, `${filename}.png`, 'image/png');
   };
 
   const exportCSV = async () => {
-    const data: TMessage[] = [];
+    const data: Partial<TMessage>[] = [];
 
     const messages = await buildMessageTree({
       messageId: conversation?.conversationId,
       message: null,
-      messages: getMessageTree(),
+      messages: await getMessageTree(),
       branches: Boolean(exportBranches),
       recursive: false,
     });
 
     if (Array.isArray(messages)) {
       for (const message of messages) {
+        if (!message) {
+          continue;
+        }
         data.push(message);
       }
     } else {
       data.push(messages);
     }
 
+    const exportFromJSON = await loadExportFromJSON();
     exportFromJSON({
       data: data,
       fileName: filename,
@@ -236,7 +219,7 @@ export default function useExportConversation({
     const messages = await buildMessageTree({
       messageId: conversation?.conversationId,
       message: null,
-      messages: getMessageTree(),
+      messages: await getMessageTree(),
       branches: false,
       recursive: false,
     });
@@ -244,17 +227,17 @@ export default function useExportConversation({
     data += '\n## History\n';
     if (Array.isArray(messages)) {
       for (const message of messages) {
-        data += `${getMessageText(message, 'md')}\n`;
-        if (message.error) {
+        data += `${formatMessageText({ message, format: 'md', localize })}\n`;
+        if (message?.error) {
           data += '*(This is an error message)*\n';
         }
-        if (message.unfinished === true) {
+        if (message?.unfinished === true) {
           data += '*(This is an unfinished message)*\n';
         }
         data += '\n\n';
       }
     } else {
-      data += `${getMessageText(messages, 'md')}\n`;
+      data += `${formatMessageText({ message: messages, format: 'md', localize })}\n`;
       if (messages.error) {
         data += '*(This is an error message)*\n';
       }
@@ -263,6 +246,7 @@ export default function useExportConversation({
       }
     }
 
+    const exportFromJSON = await loadExportFromJSON();
     exportFromJSON({
       data: data,
       fileName: filename,
@@ -292,7 +276,7 @@ export default function useExportConversation({
     const messages = await buildMessageTree({
       messageId: conversation?.conversationId,
       message: null,
-      messages: getMessageTree(),
+      messages: await getMessageTree(),
       branches: false,
       recursive: false,
     });
@@ -300,17 +284,17 @@ export default function useExportConversation({
     data += '\nHistory\n########################\n';
     if (Array.isArray(messages)) {
       for (const message of messages) {
-        data += `${getMessageText(message)}\n`;
-        if (message.error) {
+        data += `${formatMessageText({ message, localize })}\n`;
+        if (message?.error) {
           data += '(This is an error message)\n';
         }
-        if (message.unfinished === true) {
+        if (message?.unfinished === true) {
           data += '(This is an unfinished message)\n';
         }
         data += '\n\n';
       }
     } else {
-      data += `${getMessageText(messages)}\n`;
+      data += `${formatMessageText({ message: messages, localize })}\n`;
       if (messages.error) {
         data += '(This is an error message)\n';
       }
@@ -319,6 +303,7 @@ export default function useExportConversation({
       }
     }
 
+    const exportFromJSON = await loadExportFromJSON();
     exportFromJSON({
       data: data,
       fileName: filename,
@@ -344,7 +329,7 @@ export default function useExportConversation({
     const messages = await buildMessageTree({
       messageId: conversation?.conversationId,
       message: null,
-      messages: getMessageTree(),
+      messages: await getMessageTree(),
       branches: Boolean(exportBranches),
       recursive: Boolean(recursive),
     });
@@ -355,25 +340,32 @@ export default function useExportConversation({
       data['messages'] = messages;
     }
 
-    exportFromJSON({
-      data: data,
-      fileName: filename,
-      extension: 'json',
-      exportType: exportFromJSON.types.json,
-    });
+    /** Use JSON.stringify without indentation to minimize file size for deeply nested recursive exports */
+    const jsonString = JSON.stringify(data);
+    const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
+    const download = await loadDownload();
+    download(blob, `${filename}.json`, 'application/json');
   };
 
-  const exportConversation = () => {
-    if (type === 'json') {
-      exportJSON();
-    } else if (type == 'text') {
-      exportText();
-    } else if (type == 'markdown') {
-      exportMarkdown();
-    } else if (type == 'csv') {
-      exportCSV();
-    } else if (type == 'screenshot') {
-      exportScreenshot();
+  const exportConversation = async () => {
+    try {
+      if (type === 'json') {
+        await exportJSON();
+      } else if (type == 'text') {
+        await exportText();
+      } else if (type == 'markdown') {
+        await exportMarkdown();
+      } else if (type == 'csv') {
+        await exportCSV();
+      } else if (type == 'screenshot') {
+        await exportScreenshot();
+      }
+    } catch {
+      showToast({
+        message: localize('com_nav_export_unavailable'),
+        severity: NotificationSeverity.ERROR,
+        showIcon: true,
+      });
     }
   };
 

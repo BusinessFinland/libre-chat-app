@@ -1,23 +1,8 @@
-import { Schema, Document, Types } from 'mongoose';
-import { Constants } from 'librechat-data-provider';
+import { Schema } from 'mongoose';
+import { Constants, PromptGroupSources } from 'librechat-data-provider';
+import type { IPromptGroupDocument } from '~/types';
 
-export interface IPromptGroup {
-  name: string;
-  numberOfGenerations: number;
-  oneliner: string;
-  category: string;
-  projectIds: Types.ObjectId[];
-  productionId: Types.ObjectId;
-  author: Types.ObjectId;
-  authorName: string;
-  command?: string;
-  createdAt?: Date;
-  updatedAt?: Date;
-}
-
-export interface IPromptGroupDocument extends IPromptGroup, Document {}
-
-const promptGroupSchema = new Schema<IPromptGroupDocument>(
+const promptGroupSchema: Schema<IPromptGroupDocument> = new Schema<IPromptGroupDocument>(
   {
     name: {
       type: String,
@@ -37,16 +22,12 @@ const promptGroupSchema = new Schema<IPromptGroupDocument>(
       default: '',
       index: true,
     },
-    projectIds: {
-      type: [Schema.Types.ObjectId],
-      ref: 'Project',
-      index: true,
-      default: [],
-    },
     productionId: {
       type: Schema.Types.ObjectId,
       ref: 'Prompt',
-      required: true,
+      required: function (this: IPromptGroupDocument) {
+        return (this.source ?? PromptGroupSources.native) === PromptGroupSources.native;
+      },
       index: true,
     },
     author: {
@@ -63,23 +44,71 @@ const promptGroupSchema = new Schema<IPromptGroupDocument>(
       type: String,
       index: true,
       validate: {
-        validator: function (v: unknown): boolean {
+        validator: function (v: string | undefined | null): boolean {
           return v === undefined || v === null || v === '' || /^[a-z0-9-]+$/.test(v);
         },
-        message: (props: unknown) =>
-          `${props.value} is not a valid command. Only lowercase alphanumeric characters and hyphens are allowed.`,
+        message: (props: { value?: string } | undefined) =>
+          `${props?.value ?? 'Value'} is not a valid command. Only lowercase alphanumeric characters and hyphens are allowed.`,
       },
       maxlength: [
         Constants.COMMANDS_MAX_LENGTH as number,
         `Command cannot be longer than ${Constants.COMMANDS_MAX_LENGTH} characters`,
       ],
     }, // Casting here bypasses the type error for the command field.
+    /**
+     * Provenance of this prompt group.
+     *
+     * - `native` — authored directly inside LibreChat.
+     * - `langfuse` — mirrored from a configured Langfuse prompt.
+     */
+    source: {
+      type: String,
+      enum: Object.values(PromptGroupSources),
+      default: PromptGroupSources.native,
+    },
+    /** Name of the prompt in its Langfuse project. */
+    sourcePromptName: {
+      type: String,
+      required: function (this: IPromptGroupDocument) {
+        return this.source === PromptGroupSources.langfuse;
+      },
+    },
+    /** Langfuse project ID the prompt was mirrored from. */
+    sourceProjectId: {
+      type: String,
+      required: function (this: IPromptGroupDocument) {
+        return this.source === PromptGroupSources.langfuse;
+      },
+    },
+    /** Tenant's Langfuse destination key (e.g. `eu`) the prompt was mirrored from. */
+    sourceDestination: {
+      type: String,
+      required: function (this: IPromptGroupDocument) {
+        return this.source === PromptGroupSources.langfuse;
+      },
+    },
+    tenantId: {
+      type: String,
+      index: true,
+    },
   },
   {
     timestamps: true,
   },
 );
 
-promptGroupSchema.index({ createdAt: 1, updatedAt: 1 });
+promptGroupSchema.index({ numberOfGenerations: -1, updatedAt: -1, _id: 1 });
+promptGroupSchema.index(
+  { tenantId: 1, sourceDestination: 1, sourceProjectId: 1, sourcePromptName: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { sourcePromptName: { $exists: true } },
+  },
+);
+// Serves the same lookup when no tenant context is active (env-mode sync, tenantId unset).
+promptGroupSchema.index(
+  { sourceDestination: 1, sourceProjectId: 1, sourcePromptName: 1 },
+  { partialFilterExpression: { sourcePromptName: { $exists: true } } },
+);
 
 export default promptGroupSchema;

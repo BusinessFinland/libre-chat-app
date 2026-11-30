@@ -1,7 +1,57 @@
-const { Tool } = require('@langchain/core/tools');
-const { z } = require('zod');
-const { getEnvironmentVariable } = require('@langchain/core/utils/env');
 const fetch = require('node-fetch');
+const {
+  ToolInputError,
+  formatToolError,
+  formatToolHttpError,
+  toolRequestBudget,
+} = require('@librechat/api');
+const { Tool } = require('@librechat/agents/langchain/tools');
+const { getEnvironmentVariable } = require('@librechat/agents/langchain/utils/env');
+
+const openWeatherJsonSchema = {
+  type: 'object',
+  properties: {
+    action: {
+      type: 'string',
+      enum: ['help', 'current_forecast', 'timestamp', 'daily_aggregation', 'overview'],
+      description: 'The action to perform',
+    },
+    city: {
+      type: 'string',
+      description: 'City name for geocoding if lat/lon not provided',
+    },
+    lat: {
+      type: 'number',
+      description: 'Latitude coordinate',
+    },
+    lon: {
+      type: 'number',
+      description: 'Longitude coordinate',
+    },
+    exclude: {
+      type: 'string',
+      description: 'Parts to exclude from the response',
+    },
+    units: {
+      type: 'string',
+      enum: ['Celsius', 'Kelvin', 'Fahrenheit'],
+      description: 'Temperature units',
+    },
+    lang: {
+      type: 'string',
+      description: 'Language code',
+    },
+    date: {
+      type: 'string',
+      description: 'Date in YYYY-MM-DD format for timestamp and daily_aggregation',
+    },
+    tz: {
+      type: 'string',
+      description: 'Timezone',
+    },
+  },
+  required: ['action'],
+};
 
 /**
  * Map user-friendly units to OpenWeather units.
@@ -66,23 +116,18 @@ class OpenWeather extends Tool {
     'Units: "Celsius", "Kelvin", or "Fahrenheit" (default: Celsius). ' +
     'For timestamp action, use "date" in YYYY-MM-DD format.';
 
-  schema = z.object({
-    action: z.enum(['help', 'current_forecast', 'timestamp', 'daily_aggregation', 'overview']),
-    city: z.string().optional(),
-    lat: z.number().optional(),
-    lon: z.number().optional(),
-    exclude: z.string().optional(),
-    units: z.enum(['Celsius', 'Kelvin', 'Fahrenheit']).optional(),
-    lang: z.string().optional(),
-    date: z.string().optional(), // For timestamp and daily_aggregation
-    tz: z.string().optional(),
-  });
+  schema = openWeatherJsonSchema;
+
+  static get jsonSchema() {
+    return openWeatherJsonSchema;
+  }
 
   constructor(fields = {}) {
     super();
     this.envVar = 'OPENWEATHER_API_KEY';
     this.override = fields.override ?? false;
     this.apiKey = fields[this.envVar] ?? this.getApiKey();
+    this.timeouts = fields.timeouts;
   }
 
   getApiKey() {
@@ -97,10 +142,10 @@ class OpenWeather extends Tool {
     const geocodeUrl = `https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(
       city,
     )}&limit=1&appid=${this.apiKey}`;
-    const res = await fetch(geocodeUrl);
+    const res = await fetch(geocodeUrl, { signal: toolRequestBudget(this.timeouts).signal });
     const data = await res.json();
     if (!res.ok || !Array.isArray(data) || data.length === 0) {
-      throw new Error(`Could not find coordinates for city: ${city}`);
+      throw new ToolInputError(`Could not find coordinates for city: ${city}`);
     }
     return { lat: data[0].lat, lon: data[0].lon };
   }
@@ -108,18 +153,18 @@ class OpenWeather extends Tool {
   convertDateToUnix(dateStr) {
     const parts = dateStr.split('-');
     if (parts.length !== 3) {
-      throw new Error('Invalid date format. Expected YYYY-MM-DD.');
+      throw new ToolInputError('Invalid date format. Expected YYYY-MM-DD.');
     }
     const year = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10);
     const day = parseInt(parts[2], 10);
     if (isNaN(year) || isNaN(month) || isNaN(day)) {
-      throw new Error('Invalid date format. Expected YYYY-MM-DD with valid numbers.');
+      throw new ToolInputError('Invalid date format. Expected YYYY-MM-DD with valid numbers.');
     }
 
     const dateObj = new Date(Date.UTC(year, month - 1, day, 0, 0, 0));
     if (isNaN(dateObj.getTime())) {
-      throw new Error('Invalid date provided. Cannot parse into a valid date.');
+      throw new ToolInputError('Invalid date provided. Cannot parse into a valid date.');
     }
 
     return Math.floor(dateObj.getTime() / 1000);
@@ -232,7 +277,7 @@ class OpenWeather extends Tool {
 
       if (['current_forecast', 'timestamp', 'daily_aggregation', 'overview'].includes(action)) {
         if (typeof finalLat !== 'number' || typeof finalLon !== 'number') {
-          return 'Error: lat and lon are required and must be numbers for this action (or specify \'city\').';
+          return "Error: lat and lon are required and must be numbers for this action (or specify 'city').";
         }
       }
 
@@ -243,7 +288,7 @@ class OpenWeather extends Tool {
       let dt;
       if (action === 'timestamp') {
         if (!date) {
-          return 'Error: For timestamp action, a \'date\' in YYYY-MM-DD format is required.';
+          return "Error: For timestamp action, a 'date' in YYYY-MM-DD format is required.";
         }
         dt = this.convertDateToUnix(date);
       }
@@ -298,18 +343,16 @@ class OpenWeather extends Tool {
       }
 
       const url = `${baseUrl}${endpoint}?${params.toString()}`;
-      const response = await fetch(url);
-      const json = await response.json();
+      const response = await fetch(url, { signal: toolRequestBudget(this.timeouts).signal });
       if (!response.ok) {
-        return `Error: OpenWeather API request failed with status ${response.status}: ${
-          json.message || JSON.stringify(json)
-        }`;
+        return formatToolHttpError('OpenWeather', response.status);
       }
+      const json = await response.json();
 
       const roundedJson = roundTemperatures(json);
       return JSON.stringify(roundedJson);
     } catch (err) {
-      return `Error: ${err.message}`;
+      return formatToolError(err, 'OpenWeather');
     }
   }
 }

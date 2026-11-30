@@ -1,6 +1,5 @@
 import { useEffect, useMemo } from 'react';
 import { Capabilities } from 'librechat-data-provider';
-import type { AssistantsEndpoint } from 'librechat-data-provider';
 import { useFormContext, Controller, useWatch } from 'react-hook-form';
 import {
   Checkbox,
@@ -8,13 +7,14 @@ import {
   HoverCardContent,
   HoverCardPortal,
   HoverCardTrigger,
-} from '~/components/ui';
-import OptionHover from '~/components/SidePanel/Parameters/OptionHover';
-import { CircleHelpIcon } from '~/components/svg';
+  CircleHelpIcon,
+} from '@librechat/client';
+import type { AssistantsEndpoint } from 'librechat-data-provider';
 import type { AssistantForm } from '~/common';
+import OptionHover from '~/components/SidePanel/Parameters/OptionHover';
 import { useLocalize } from '~/hooks';
 import { ESide } from '~/common';
-import { cn } from '~/utils/';
+import { cn } from '~/utils';
 
 export default function Retrieval({
   version,
@@ -28,15 +28,6 @@ export default function Retrieval({
   const methods = useFormContext<AssistantForm>();
   const { control, setValue, getValues } = methods;
   const model = useWatch({ control, name: 'model' });
-  const assistant = useWatch({ control, name: 'assistant' });
-
-  const vectorStores = useMemo(() => {
-    if (typeof assistant === 'string') {
-      return [];
-    }
-    return assistant.tool_resources?.file_search;
-  }, [assistant]);
-
   const isDisabled = useMemo(() => !retrievalModels.has(model), [model, retrievalModels]);
 
   useEffect(() => {
@@ -58,15 +49,17 @@ export default function Retrieval({
                 checked={field.value}
                 disabled={isDisabled}
                 onCheckedChange={field.onChange}
-                className="relative float-left mr-2 inline-flex h-4 w-4 cursor-pointer"
+                className="relative float-start me-2 inline-flex cursor-pointer"
                 value={field.value.toString()}
+                aria-labelledby={Capabilities.retrieval}
               />
             )}
           />
-          <div className="flex items-center space-x-2">
+          <div className="text-text-tertiary flex items-center space-x-2">
             <label
+              id={Capabilities.retrieval}
               className={cn(
-                'form-check-label text-token-text-primary w-full select-none',
+                'form-check-label text-text-primary w-full select-none',
                 isDisabled ? 'cursor-no-drop opacity-50' : 'cursor-pointer',
               )}
               htmlFor={Capabilities.retrieval}
@@ -82,13 +75,13 @@ export default function Retrieval({
                 : localize('com_assistants_file_search')}
             </label>
             <HoverCardTrigger>
-              <CircleHelpIcon className="h-5 w-5 text-gray-500" />
+              <CircleHelpIcon className="h-5 w-5" />
             </HoverCardTrigger>
           </div>
           <HoverCardPortal>
-            <HoverCardContent side={ESide.Top} disabled={isDisabled} className="ml-16 w-80">
+            <HoverCardContent side={ESide.Top} disabled={isDisabled} className="ms-16 w-80">
               <div className="space-y-2">
-                <p className="text-sm text-gray-600 dark:text-gray-300">
+                <p className="text-text-secondary text-sm">
                   {version == 2 && localize('com_assistants_file_search_info')}
                 </p>
               </div>
@@ -100,7 +93,7 @@ export default function Retrieval({
             description="com_assistants_non_retrieval_model"
             langCode={true}
             sideOffset={20}
-            className="ml-16"
+            className="ms-16"
           />
         </div>
       </HoverCard>

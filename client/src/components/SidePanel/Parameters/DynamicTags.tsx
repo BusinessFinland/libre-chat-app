@@ -1,12 +1,11 @@
 import { useState, useMemo, useCallback, useRef } from 'react';
-import { OptionTypes } from 'librechat-data-provider';
+import { Label, Input, HoverCard, HoverCardTrigger, Tag, useToastContext } from '@librechat/client';
 import type { DynamicSettingProps } from 'librechat-data-provider';
-import { Label, Input, HoverCard, HoverCardTrigger, Tag } from '~/components/ui';
-import { useChatContext, useToastContext } from '~/Providers';
 import { TranslationKeys, useLocalize, useParameterEffects } from '~/hooks';
-import { cn, defaultTextProps } from '~/utils';
+import { useChatContext } from '~/Providers';
 import OptionHover from './OptionHover';
 import { ESide } from '~/common';
+import { cn } from '~/utils';
 
 function DynamicTags({
   label = '',
@@ -15,7 +14,6 @@ function DynamicTags({
   description = '',
   columnSpan,
   setOption,
-  optionType,
   placeholder = '',
   readonly = false,
   showDefault = false,
@@ -38,14 +36,10 @@ function DynamicTags({
 
   const updateState = useCallback(
     (update: string[]) => {
-      if (optionType === OptionTypes.Custom) {
-        // TODO: custom logic, add to payload but not to conversation
-        setTags(update);
-        return;
-      }
+      setTags(update);
       setOption(settingKey)(update);
     },
-    [optionType, setOption, settingKey],
+    [setOption, settingKey],
   );
 
   const onTagClick = useCallback(() => {
@@ -54,18 +48,10 @@ function DynamicTags({
     }
   }, [inputRef]);
 
-  const currentTags: string[] | undefined = useMemo(() => {
-    if (optionType === OptionTypes.Custom) {
-      // TODO: custom logic, add to payload but not to conversation
-      return tags;
-    }
-
-    if (!conversation?.[settingKey]) {
-      return defaultValue ?? [];
-    }
-
-    return conversation[settingKey];
-  }, [conversation, defaultValue, optionType, settingKey, tags]);
+  const currentValue = conversation?.[settingKey];
+  const currentTags = useMemo(() => {
+    return currentValue ?? defaultValue ?? [];
+  }, [currentValue, defaultValue]);
 
   const onTagRemove = useCallback(
     (indexToRemove: number) => {
@@ -75,7 +61,7 @@ function DynamicTags({
 
       if (minTags != null && currentTags.length <= minTags) {
         showToast({
-          message: localize('com_ui_min_tags',{ 0: minTags + '' }),
+          message: localize('com_ui_min_tags', { 0: minTags + '' }),
           status: 'warning',
         });
         return;
@@ -120,69 +106,80 @@ function DynamicTags({
       }`}
     >
       <HoverCard openDelay={300}>
-        <HoverCardTrigger className="grid w-full items-center gap-2">
-          <div className="flex w-full justify-between">
-            <Label
-              htmlFor={`${settingKey}-dynamic-input`}
-              className="text-left text-sm font-medium"
-            >
-              {labelCode ? localize(label as TranslationKeys) ?? label : label || settingKey}{' '}
-              {showDefault && (
-                <small className="opacity-40">
-                  (
-                  {typeof defaultValue === 'undefined' || !(defaultValue as string).length
-                    ? localize('com_endpoint_default_blank')
-                    : `${localize('com_endpoint_default')}: ${defaultValue}`}
-                  )
-                </small>
-              )}
-            </Label>
-          </div>
-          <div>
-            <div className="mb-2 flex flex-wrap break-all rounded-lg bg-surface-secondary">
-              {currentTags && currentTags.length > 0 && (
-                <div className="flex w-full gap-1 p-1">
-                  {currentTags.map((tag: string, index: number) => (
-                    <Tag
-                      key={`${tag}-${index}`}
-                      label={tag}
-                      onClick={onTagClick}
-                      onRemove={() => {
-                        onTagRemove(index);
-                        if (inputRef.current) {
-                          inputRef.current.focus();
-                        }
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-              <Input
-                ref={inputRef}
-                id={`${settingKey}-dynamic-input`}
-                disabled={readonly}
-                value={tagText}
-                onKeyDown={(e) => {
-                  if (!currentTags) {
-                    return;
+        <HoverCardTrigger asChild>
+          <div className="grid h-full w-full content-between items-center gap-2">
+            <div className="flex w-full justify-between">
+              <Label
+                htmlFor={`${settingKey}-dynamic-input`}
+                className="text-start text-xs font-medium"
+              >
+                {labelCode ? (localize(label as TranslationKeys) ?? label) : label || settingKey}{' '}
+                {showDefault && (
+                  <small className="high-contrast:opacity-100 opacity-40">
+                    (
+                    {typeof defaultValue === 'undefined' || !(defaultValue as string).length
+                      ? localize('com_endpoint_default_blank')
+                      : `${localize('com_endpoint_default')}: ${defaultValue}`}
+                    )
+                  </small>
+                )}
+              </Label>
+            </div>
+            <div>
+              <div className="border-border-light bg-surface-secondary flex flex-wrap rounded-lg border break-all">
+                {currentTags && currentTags.length > 0 && (
+                  <div className="flex w-full gap-1 p-1">
+                    {currentTags.map((tag: string, index: number) => (
+                      <Tag
+                        key={`${tag}-${index}`}
+                        label={tag}
+                        onClick={onTagClick}
+                        onRemove={() => {
+                          onTagRemove(index);
+                          if (inputRef.current) {
+                            inputRef.current.focus();
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <Input
+                  ref={inputRef}
+                  id={`${settingKey}-dynamic-input`}
+                  disabled={readonly}
+                  value={tagText}
+                  onKeyDown={(e) => {
+                    if (!currentTags) {
+                      return;
+                    }
+                    if (e.key === 'Backspace' && !tagText) {
+                      onTagRemove(currentTags.length - 1);
+                    }
+                    // Ignore the Enter that commits an IME composition (see useTextarea.ts).
+                    if (e.key === 'Enter' && !(e.nativeEvent.isComposing || e.keyCode === 229)) {
+                      onTagAdd();
+                    }
+                  }}
+                  onChange={(e) => setTagText(e.target.value)}
+                  placeholder={
+                    placeholderCode
+                      ? (localize(placeholder as TranslationKeys) ?? placeholder)
+                      : placeholder
                   }
-                  if (e.key === 'Backspace' && !tagText) {
-                    onTagRemove(currentTags.length - 1);
-                  }
-                  if (e.key === 'Enter') {
-                    onTagAdd();
-                  }
-                }}
-                onChange={(e) => setTagText(e.target.value)}
-                placeholder={placeholderCode ? localize(placeholder as TranslationKeys) ?? placeholder : placeholder}
-                className={cn('flex h-10 max-h-10 border-none bg-surface-secondary px-3 py-2')}
-              />
+                  className={cn('bg-surface-secondary flex h-9 max-h-9 border-none px-3 py-2')}
+                />
+              </div>
             </div>
           </div>
         </HoverCardTrigger>
         {description && (
           <OptionHover
-            description={descriptionCode ? localize(description as TranslationKeys) ?? description : description}
+            description={
+              descriptionCode
+                ? (localize(description as TranslationKeys) ?? description)
+                : description
+            }
             side={descriptionSide as ESide}
           />
         )}

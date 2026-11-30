@@ -1,48 +1,58 @@
-const { EModelEndpoint } = require('librechat-data-provider');
-const { isUserProvided } = require('~/server/utils');
+const path = require('path');
+const fs = require('fs/promises');
+const { logger } = require('@librechat/data-schemas');
+const { isServiceKeyAvailable, isUserProvided } = require('@librechat/api');
 const { config } = require('./EndpointService');
 
-const { openAIApiKey, azureOpenAIApiKey, useAzurePlugins, userProvidedOpenAI, googleKey } = config;
+const defaultServiceKeyPath = path.join(__dirname, '../../..', 'data', 'auth.json');
 
-/**
- * Load async endpoints and return a configuration object
- * @param {Express.Request} req - The request object
- */
-async function loadAsyncEndpoints(req) {
-  let i = 0;
-  let serviceKey, googleUserProvides;
+async function getServiceKeyPath() {
+  const serviceKeyPath = process.env.GOOGLE_SERVICE_KEY_FILE?.trim();
+  if (serviceKeyPath) {
+    return serviceKeyPath;
+  }
+
   try {
-    serviceKey = require('~/data/auth.json');
-  } catch (e) {
-    if (i === 0) {
-      i++;
+    await fs.access(defaultServiceKeyPath);
+    return defaultServiceKeyPath;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      logger.warn(
+        `Unable to access default Google service key file: ${defaultServiceKeyPath}`,
+        error,
+      );
     }
+    return null;
   }
+}
 
-  if (isUserProvided(googleKey)) {
-    googleUserProvides = true;
-    if (i <= 1) {
-      i++;
-    }
-  }
+async function loadAsyncEndpoints() {
+  let serviceKey;
+  let googleUserProvides = false;
+  const { googleKey } = config;
 
-  const google = serviceKey || googleKey ? { userProvide: googleUserProvides } : false;
+  /** Check if GOOGLE_KEY is provided at all(including 'user_provided') */
+  const isGoogleKeyProvided = googleKey && googleKey.trim() !== '';
 
-  const useAzure = req.app.locals[EModelEndpoint.azureOpenAI]?.plugins;
-  const gptPlugins =
-    useAzure || openAIApiKey || azureOpenAIApiKey
-      ? {
-        availableAgents: ['classic', 'functions'],
-        userProvide: useAzure ? false : userProvidedOpenAI,
-        userProvideURL: useAzure
-          ? false
-          : config[EModelEndpoint.openAI]?.userProvideURL ||
-              config[EModelEndpoint.azureOpenAI]?.userProvideURL,
-        azure: useAzurePlugins || useAzure,
+  if (isGoogleKeyProvided) {
+    /** If GOOGLE_KEY is provided, check if it's user_provided */
+    googleUserProvides = isUserProvided(googleKey);
+  } else {
+    const serviceKeyPath = await getServiceKeyPath();
+
+    if (serviceKeyPath) {
+      try {
+        serviceKey = await isServiceKeyAvailable(serviceKeyPath);
+      } catch (error) {
+        logger.warn('Error loading Google service key', error);
+        serviceKey = null;
       }
-      : false;
+    }
+  }
 
-  return { google, gptPlugins };
+  const google = serviceKey || isGoogleKeyProvided ? { userProvide: googleUserProvides } : false;
+
+  return { google };
 }
 
 module.exports = loadAsyncEndpoints;

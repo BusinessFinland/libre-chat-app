@@ -1,340 +1,265 @@
-import React, { useState, useMemo, useCallback } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { Input, Label, TooltipAnchor } from '@librechat/client';
 import { Controller, useWatch, useFormContext } from 'react-hook-form';
-import { QueryKeys, EModelEndpoint, AgentCapabilities } from 'librechat-data-provider';
-import type { TPlugin } from 'librechat-data-provider';
-import type { AgentForm, AgentPanelProps, IconComponentTypes } from '~/common';
-import { cn, defaultTextProps, removeFocusOutlines, getEndpointField, getIconKey } from '~/utils';
-import { useToastContext, useFileMapContext } from '~/Providers';
-import Action from '~/components/SidePanel/Builder/Action';
-import { ToolSelectDialog } from '~/components/Tools';
-import { icons } from '~/hooks/Endpoint/Icons';
-import { processAgentOption } from '~/utils';
+import type { ReactNode } from 'react';
+import type { InstructionsPromptStatus } from './Instructions';
+import type { AgentForm } from '~/common';
+import { ResolvedProviderIcon } from '~/components/Endpoints/ResolvedProviderIcon';
+import AgentCategorySelector from './AgentCategorySelector';
+import { useLocalize, useAgentCapabilities } from '~/hooks';
+import { useAgentFileEntries } from './Tools/hooks';
+import { useAgentPanelContext } from '~/Providers';
+import { useProviderIcon } from '~/hooks/Endpoint';
+import ToolsSection from './Tools/ToolsSection';
+import { validateEmail, cn } from '~/utils';
 import Instructions from './Instructions';
+import FileContext from './FileContext';
 import AgentAvatar from './AgentAvatar';
-import { useLocalize } from '~/hooks';
-import FileSearch from './FileSearch';
-import Artifacts from './Artifacts';
-import AgentTool from './AgentTool';
+import Starters from './Starters';
 import { Panel } from '~/common';
 
-const labelClass = 'mb-2 text-token-text-primary block font-medium';
-const inputClass = cn(
-  defaultTextProps,
-  'flex w-full px-3 py-2 border-border-light bg-surface-secondary focus-visible:ring-2 focus-visible:ring-ring-primary',
-  removeFocusOutlines,
-);
+const fieldClass = 'h-9';
 
 export default function AgentConfig({
-  setAction,
-  actions = [],
-  agentsConfig,
-  createMutation,
-  setActivePanel,
-  endpointsConfig,
-}: AgentPanelProps) {
-  const fileMap = useFileMapContext();
-  const queryClient = useQueryClient();
-
-  const allTools = queryClient.getQueryData<TPlugin[]>([QueryKeys.tools]) ?? [];
-  const { showToast } = useToastContext();
+  instructionsPromptStatus,
+  onRetryInstructionsPrompt,
+  channels,
+}: {
+  instructionsPromptStatus?: InstructionsPromptStatus;
+  onRetryInstructionsPrompt?: () => void;
+  /** The Channels section, placed with the other parts that shape how people reach the agent. */
+  channels?: ReactNode;
+}) {
   const localize = useLocalize();
-
-  const [showToolDialog, setShowToolDialog] = useState(false);
-
   const methods = useFormContext<AgentForm>();
+  const { setActivePanel, endpointsConfig, agentsConfig } = useAgentPanelContext();
+  const { contextEnabled } = useAgentCapabilities(agentsConfig?.capabilities);
 
-  const { control } = methods;
+  const {
+    control,
+    formState: { errors },
+  } = methods;
   const provider = useWatch({ control, name: 'provider' });
   const model = useWatch({ control, name: 'model' });
   const agent = useWatch({ control, name: 'agent' });
-  const tools = useWatch({ control, name: 'tools' });
   const agent_id = useWatch({ control, name: 'id' });
-
-  const toolsEnabled = useMemo(
-    () => agentsConfig?.capabilities?.includes(AgentCapabilities.tools) ?? false,
-    [agentsConfig],
-  );
-  const actionsEnabled = useMemo(
-    () => agentsConfig?.capabilities?.includes(AgentCapabilities.actions) ?? false,
-    [agentsConfig],
-  );
-  const artifactsEnabled = useMemo(
-    () => agentsConfig?.capabilities?.includes(AgentCapabilities.artifacts) ?? false,
-    [agentsConfig],
-  );
-  /* const ocrEnabled = useMemo(
-    () => agentsConfig?.capabilities?.includes(AgentCapabilities.ocr) ?? false,
-    [agentsConfig],
-  ); */
-  const fileSearchEnabled = useMemo(
-    () => agentsConfig?.capabilities?.includes(AgentCapabilities.file_search) ?? false,
-    [agentsConfig],
-  );
-  /* const codeEnabled = useMemo(
-    () => agentsConfig?.capabilities?.includes(AgentCapabilities.execute_code) ?? false,
-    [agentsConfig],
-  ); */
-
-  /* const context_files = useMemo(() => {
-    if (typeof agent === 'string') {
-      return [];
-    }
-
-    if (agent?.id !== agent_id) {
-      return [];
-    }
-
-    if (agent.context_files) {
-      return agent.context_files;
-    }
-
-    const _agent = processAgentOption({
-      agent,
-      fileMap,
-    });
-    return _agent.context_files ?? [];
-  }, [agent, agent_id, fileMap]); */
-
-  const knowledge_files = useMemo(() => {
-    if (typeof agent === 'string') {
-      return [];
-    }
-
-    if (agent?.id !== agent_id) {
-      return [];
-    }
-
-    if (agent.knowledge_files) {
-      return agent.knowledge_files;
-    }
-
-    const _agent = processAgentOption({
-      agent,
-      fileMap,
-    });
-    return _agent.knowledge_files ?? [];
-  }, [agent, agent_id, fileMap]);
-
-  /* const code_files = useMemo(() => {
-    if (typeof agent === 'string') {
-      return [];
-    }
-
-    if (agent?.id !== agent_id) {
-      return [];
-    }
-
-    if (agent.code_files) {
-      return agent.code_files;
-    }
-
-    const _agent = processAgentOption({
-      agent,
-      fileMap,
-    });
-    return _agent.code_files ?? [];
-  }, [agent, agent_id, fileMap]); */
-
-  const handleAddActions = useCallback(() => {
-    if (!agent_id) {
-      showToast({
-        message: localize('com_assistants_actions_disabled'),
-        status: 'warning',
-      });
-      return;
-    }
-    setActivePanel(Panel.actions);
-  }, [agent_id, setActivePanel, showToast, localize]);
+  const { contextFiles } = useAgentFileEntries();
 
   const providerValue = typeof provider === 'string' ? provider : provider?.value;
-  let Icon: IconComponentTypes | null | undefined;
-  let endpointType: EModelEndpoint | undefined;
-  let endpointIconURL: string | undefined;
-  let iconKey: string | undefined;
+  const { provider: providerId, imageURL } = useProviderIcon({
+    endpoint: providerValue as string,
+    endpointsConfig,
+  });
 
-  if (providerValue !== undefined) {
-    endpointType = getEndpointField(endpointsConfig, providerValue as string, 'type');
-    endpointIconURL = getEndpointField(endpointsConfig, providerValue as string, 'iconURL');
-    iconKey = getIconKey({
-      endpoint: providerValue as string,
-      endpointsConfig,
-      endpointType,
-      endpointIconURL,
-    });
-    Icon = icons[iconKey];
-  }
+  const modelButton = (
+    <button
+      id="provider"
+      type="button"
+      onClick={() => setActivePanel(Panel.model)}
+      className={cn(
+        'border-border-control bg-surface-secondary text-text-primary hover:bg-surface-tertiary focus-visible:ring-ring-primary relative flex h-9 w-full min-w-0 items-center overflow-hidden rounded-lg border text-sm font-medium transition-colors focus:outline-hidden focus-visible:ring-2',
+        model != null && model ? 'px-1' : 'px-3',
+      )}
+    >
+      <div className="flex w-full min-w-0 items-center gap-2">
+        {providerValue !== undefined && (
+          <div className="avatar-stroke bg-surface-primary text-text-primary relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full">
+            <ResolvedProviderIcon
+              provider={providerId}
+              imageURL={imageURL}
+              size={16}
+              className="h-2/3 w-2/3"
+            />
+          </div>
+        )}
+        <span className="truncate">
+          {model != null && model ? model : localize('com_ui_select_model')}
+        </span>
+      </div>
+    </button>
+  );
 
   return (
-    <>
-      <div className="h-auto bg-white px-4 pt-3 dark:bg-transparent">
-        {/* Avatar & Name */}
-        <div className="mb-4">
-          <AgentAvatar
-            agent_id={agent_id}
-            createMutation={createMutation}
-            avatar={agent?.['avatar'] ?? null}
-          />
-          <label className={labelClass} htmlFor="name">
-            {localize('com_ui_name')}
-          </label>
+    <div className="h-auto pt-1">
+      {/* IDENTITY — flat header, always visible, avatar inline */}
+      <div className="mt-1 mb-3 flex items-center gap-3">
+        <div className="shrink-0">
+          <AgentAvatar avatar={agent?.['avatar'] ?? null} />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Controller
             name="name"
+            rules={{ required: localize('com_ui_agent_name_is_required') }}
             control={control}
             render={({ field }) => (
-              <input
-                {...field}
-                value={field.value ?? ''}
-                maxLength={256}
-                className={inputClass}
-                id="name"
-                type="text"
-                placeholder={localize('com_agents_name_placeholder')}
-                aria-label="Agent name"
-              />
+              <div className="flex flex-col">
+                <Input
+                  {...field}
+                  value={field.value ?? ''}
+                  maxLength={256}
+                  className={cn(fieldClass, 'font-medium')}
+                  id="name"
+                  type="text"
+                  placeholder={localize('com_agents_name_placeholder')}
+                  aria-label={localize('com_ui_agent_name')}
+                  aria-invalid={!!errors.name}
+                  aria-describedby={errors.name ? 'agent-name-error' : undefined}
+                />
+                {errors.name && (
+                  <div
+                    id="agent-name-error"
+                    className="text-text-destructive mt-1 text-xs"
+                    role="alert"
+                  >
+                    {errors.name.message}
+                  </div>
+                )}
+              </div>
             )}
           />
-          <Controller
-            name="id"
-            control={control}
-            render={({ field }) => (
-              <p className="h-3 text-xs italic text-text-secondary" aria-live="polite">
-                {field.value}
-              </p>
-            )}
-          />
-        </div>
-        {/* Description */}
-        <div className="mb-4">
-          <label className={labelClass} htmlFor="description">
-            {localize('com_ui_description')}
-          </label>
           <Controller
             name="description"
             control={control}
             render={({ field }) => (
-              <input
+              <Input
                 {...field}
                 value={field.value ?? ''}
                 maxLength={512}
-                className={inputClass}
+                className={fieldClass}
                 id="description"
                 type="text"
                 placeholder={localize('com_agents_description_placeholder')}
-                aria-label="Agent description"
+                aria-label={localize('com_ui_agent_description')}
               />
             )}
           />
         </div>
-        {/* Instructions */}
-        <Instructions />
-        {/* Model and Provider */}
-        <div className="mb-4">
-          <label className={labelClass} htmlFor="provider">
-            {localize('com_ui_model')} <span className="text-red-500">*</span>
-          </label>
-          <button
-            type="button"
-            onClick={() => setActivePanel(Panel.model)}
-            className="btn btn-neutral border-token-border-light relative h-10 w-full rounded-lg font-medium"
-            aria-haspopup="true"
-            aria-expanded="false"
+      </div>
+
+      {/* MODEL + CATEGORY — balanced 2-column grid */}
+      <div className="mb-3 grid grid-cols-2 gap-2">
+        <div className="flex min-w-0 flex-col">
+          <Label
+            variant="secondary"
+            className="text-2xs mb-1 block font-medium tracking-wide uppercase"
+            htmlFor="provider"
           >
-            <div className="flex w-full items-center gap-2">
-              {Icon && (
-                <div className="shadow-stroke relative flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-white text-black dark:bg-white">
-                  <Icon
-                    className="h-2/3 w-2/3"
-                    endpoint={providerValue as string}
-                    endpointType={endpointType}
-                    iconURL={endpointIconURL}
-                  />
-                </div>
-              )}
-              <span>{model != null && model ? model : localize('com_ui_select_model')}</span>
-            </div>
-          </button>
+            {localize('com_ui_model')} <span className="text-text-destructive">*</span>
+          </Label>
+          {model ? <TooltipAnchor description={model} render={modelButton} /> : modelButton}
         </div>
-        {/*codeEnabled || ocrEnabled || */}
-        {(fileSearchEnabled || artifactsEnabled) && (
-          <div className="mb-4 flex w-full flex-col items-start gap-3">
-            <label className="text-token-text-primary block font-medium">
-              {localize('com_assistants_capabilities')}
-            </label>
-            {/* Code Execution */}
-            {/* codeEnabled && <CodeForm agent_id={agent_id} files={code_files} /> */}
-            {/* File Context (OCR) */}
-            {/* ocrEnabled && <FileContext agent_id={agent_id} files={context_files} /> */}
-            {/* Artifacts */}
-            {artifactsEnabled && <Artifacts />}
-            {/* File Search */}
-            {fileSearchEnabled && <FileSearch agent_id={agent_id} files={knowledge_files} />}
-          </div>
-        )}
-        {/* Agent Tools & Actions */}
-        <div className="mb-4">
-          <label className={labelClass}>
-            {`${toolsEnabled === true ? localize('com_ui_tools') : ''}
-              ${toolsEnabled === true && actionsEnabled === true ? ' + ' : ''}
-              ${actionsEnabled === true ? localize('com_assistants_actions') : ''}`}
-          </label>
-          <div className="space-y-2">
-            {tools?.map((func, i) => (
-              <AgentTool
-                key={`${func}-${i}-${agent_id}`}
-                tool={func}
-                allTools={allTools}
-                agent_id={agent_id}
-              />
-            ))}
-            {actions
-              .filter((action) => action.agent_id === agent_id)
-              .map((action, i) => (
-                <Action
-                  key={i}
-                  action={action}
-                  onClick={() => {
-                    setAction(action);
-                    setActivePanel(Panel.actions);
-                  }}
-                />
-              ))}
-            <div className="flex space-x-2">
-              {(toolsEnabled ?? false) && (
-                <button
-                  type="button"
-                  onClick={() => setShowToolDialog(true)}
-                  className="btn btn-neutral border-token-border-light relative h-9 w-full rounded-lg font-medium"
-                  aria-haspopup="dialog"
-                >
-                  <div className="flex w-full items-center justify-center gap-2">
-                    {localize('com_assistants_add_tools')}
-                  </div>
-                </button>
-              )}
-              {(actionsEnabled ?? false) && (
-                <button
-                  type="button"
-                  disabled={!agent_id}
-                  onClick={handleAddActions}
-                  className="btn btn-neutral border-token-border-light relative h-9 w-full rounded-lg font-medium"
-                  aria-haspopup="dialog"
-                >
-                  <div className="flex w-full items-center justify-center gap-2">
-                    {localize('com_assistants_add_actions')}
-                  </div>
-                </button>
-              )}
-            </div>
-          </div>
+        <div className="flex flex-col">
+          <Label
+            variant="secondary"
+            className="text-2xs mb-1 block font-medium tracking-wide uppercase"
+            htmlFor="category-selector"
+          >
+            {localize('com_ui_category')} <span className="text-text-destructive">*</span>
+          </Label>
+          <AgentCategorySelector className="w-full rounded-lg" />
         </div>
       </div>
-      <ToolSelectDialog
-        isOpen={showToolDialog}
-        setIsOpen={setShowToolDialog}
-        toolsFormKey="tools"
-        endpoint={EModelEndpoint.agents}
+
+      {/* INSTRUCTIONS */}
+      <Instructions
+        promptStatus={instructionsPromptStatus}
+        onRetryLoad={onRetryInstructionsPrompt}
       />
-    </>
+
+      {/* TOOLS — unified built-ins / tools / actions / mcp / skills */}
+      <ToolsSection agentId={agent_id} />
+
+      {/* FILE CONTEXT — standalone section, separate from the tool library */}
+      {contextEnabled && (
+        <div className="mb-3">
+          <FileContext agent_id={agent_id} files={contextFiles} />
+        </div>
+      )}
+
+      {/* CONVERSATION STARTERS */}
+      <Starters />
+
+      {/* CHANNELS: where else people can talk to the agent */}
+      {channels}
+
+      {/* SUPPORT CONTACT */}
+      <div className="mb-3 flex flex-col">
+        <Label
+          variant="secondary"
+          className="text-2xs mb-1 block font-medium tracking-wide uppercase"
+        >
+          {localize('com_ui_support_contact')}
+        </Label>
+        <div className="space-y-2">
+          <Controller
+            name="support_contact.name"
+            control={control}
+            rules={{
+              minLength: {
+                value: 3,
+                message: localize('com_ui_support_contact_name_min_length', { minLength: 3 }),
+              },
+            }}
+            render={({ field, fieldState: { error } }) => (
+              <div className="flex flex-col">
+                <Input
+                  {...field}
+                  value={field.value ?? ''}
+                  className={cn(fieldClass, error && 'border-border-destructive border-2')}
+                  id="support-contact-name"
+                  type="text"
+                  placeholder={localize('com_ui_support_contact_name_placeholder')}
+                  aria-label={localize('com_ui_support_contact_name')}
+                  aria-invalid={error ? 'true' : 'false'}
+                  aria-describedby={error ? 'support-contact-name-error' : undefined}
+                />
+                {error && (
+                  <span
+                    id="support-contact-name-error"
+                    className="text-text-destructive mt-1 text-xs"
+                    role="alert"
+                    aria-live="polite"
+                  >
+                    {error.message}
+                  </span>
+                )}
+              </div>
+            )}
+          />
+          <Controller
+            name="support_contact.email"
+            control={control}
+            rules={{
+              validate: (value) =>
+                validateEmail(value ?? '', localize('com_ui_support_contact_email_invalid')),
+            }}
+            render={({ field, fieldState: { error } }) => (
+              <div className="flex flex-col">
+                <Input
+                  {...field}
+                  value={field.value ?? ''}
+                  className={cn(fieldClass, error && 'border-border-destructive border-2')}
+                  id="support-contact-email"
+                  type="email"
+                  placeholder={localize('com_ui_support_contact_email_placeholder')}
+                  aria-label={localize('com_ui_support_contact_email')}
+                  aria-invalid={error ? 'true' : 'false'}
+                  aria-describedby={error ? 'support-contact-email-error' : undefined}
+                />
+                {error && (
+                  <span
+                    id="support-contact-email-error"
+                    className="text-text-destructive mt-1 text-xs"
+                    role="alert"
+                    aria-live="polite"
+                  >
+                    {error.message}
+                  </span>
+                )}
+              </div>
+            )}
+          />
+        </div>
+      </div>
+    </div>
   );
 }

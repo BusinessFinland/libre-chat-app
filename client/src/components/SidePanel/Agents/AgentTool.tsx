@@ -1,101 +1,143 @@
 import React, { useState } from 'react';
+import { Wrench } from 'lucide-react';
 import { useFormContext } from 'react-hook-form';
-import type { TPlugin } from 'librechat-data-provider';
 import { useUpdateUserPluginsMutation } from 'librechat-data-provider/react-query';
-import { OGDialog, OGDialogTrigger, Label } from '~/components/ui';
-import OGDialogTemplate from '~/components/ui/OGDialogTemplate';
-import { useToastContext } from '~/Providers';
-import { TrashIcon } from '~/components/svg';
+import {
+  Button,
+  OGDialog,
+  TrashIcon,
+  CircleHelpIcon,
+  useToastContext,
+  OGDialogTrigger,
+  OGDialogTemplate,
+} from '@librechat/client';
+import type { TPlugin } from 'librechat-data-provider';
+import type { AgentForm } from '~/common';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
 export default function AgentTool({
   tool,
-  allTools,
-  agent_id = '',
+  regularTools,
 }: {
   tool: string;
-  allTools: TPlugin[];
+  regularTools?: TPlugin[];
   agent_id?: string;
 }) {
-  const [isHovering, setIsHovering] = useState(false);
   const localize = useLocalize();
   const { showToast } = useToastContext();
   const updateUserPlugins = useUpdateUserPluginsMutation();
-  const { getValues, setValue } = useFormContext();
-  const currentTool = allTools.find((t) => t.pluginKey === tool);
+  const { getValues, setValue } = useFormContext<AgentForm>();
 
-  const removeTool = (tool: string) => {
-    if (tool) {
+  const [isFocused, setIsFocused] = useState(false);
+  const [isHovering, setIsHovering] = useState(false);
+
+  if (!regularTools) {
+    return null;
+  }
+
+  const currentTool = regularTools.find((t) => t.pluginKey === tool);
+
+  if (!currentTool) {
+    return null;
+  }
+
+  const removeTool = (toolId: string) => {
+    if (toolId) {
       updateUserPlugins.mutate(
-        { pluginKey: tool, action: 'uninstall', auth: null, isEntityTool: true },
+        { pluginKey: toolId, action: 'uninstall', auth: {}, isEntityTool: true },
         {
           onError: (error: unknown) => {
-            showToast({ message: `Error while deleting the tool: ${error}`, status: 'error' });
+            showToast({
+              message: localize('com_ui_delete_tool_error_var', { 0: String(error) }),
+              status: 'error',
+            });
           },
           onSuccess: () => {
-            const tools = getValues('tools').filter((fn: string) => fn !== tool);
-            setValue('tools', tools);
-            showToast({ message: 'Tool deleted successfully', status: 'success' });
+            const remainingToolIds = getValues('tools')?.filter((id: string) => id !== toolId);
+            setValue('tools', remainingToolIds);
+            showToast({ message: localize('com_ui_delete_tool_success'), status: 'success' });
           },
         },
       );
     }
   };
 
-  if (!currentTool) {
-    return null;
-  }
-
   return (
     <OGDialog>
       <div
-        className={cn('flex w-full items-center rounded-lg text-sm', !agent_id ? 'opacity-40' : '')}
+        className="group hover:bg-surface-secondary relative flex w-full items-center gap-1 rounded-lg p-1 text-sm"
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}
+        onFocus={() => setIsFocused(true)}
+        onBlur={(e) => {
+          // Check if focus is moving to a child element
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setIsFocused(false);
+          }
+        }}
       >
         <div className="flex grow items-center">
-          {currentTool.icon && (
-            <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full">
+            {currentTool.icon ? (
               <div
-                className="flex h-6 w-6 items-center justify-center overflow-hidden rounded-full bg-center bg-no-repeat dark:bg-white/20"
-                style={{ backgroundImage: `url(${currentTool.icon})`, backgroundSize: 'cover' }}
+                className="bg-surface-tertiary flex h-6 w-6 items-center justify-center overflow-hidden rounded-full bg-(image:--tool-icon) bg-cover bg-center bg-no-repeat"
+                style={{ '--tool-icon': `url(${currentTool.icon})` } as React.CSSProperties}
               />
-            </div>
-          )}
-          <div
-            className="h-9 grow px-3 py-2"
-            style={{ textOverflow: 'ellipsis', wordBreak: 'break-all', overflow: 'hidden' }}
-          >
+            ) : (
+              <div className="bg-surface-secondary text-text-secondary flex h-6 w-6 items-center justify-center rounded-md">
+                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+            )}
+          </div>
+          <div className="grow overflow-hidden px-2 py-1.5 break-all text-ellipsis">
             {currentTool.name}
           </div>
         </div>
 
-        {isHovering && (
-          <OGDialogTrigger asChild>
-            <button
-              type="button"
-              className="transition-color flex h-9 w-9 min-w-9 items-center justify-center rounded-lg duration-200 hover:bg-gray-200 dark:hover:bg-gray-700"
-            >
-              <TrashIcon />
-            </button>
-          </OGDialogTrigger>
-        )}
+        <OGDialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              'h-7 w-7 rounded transition-all duration-200',
+              'focus:opacity-100 focus-visible:opacity-100',
+              isHovering || isFocused ? 'opacity-100' : 'pointer-events-none opacity-0',
+            )}
+            aria-label={localize('com_ui_delete_var', { 0: currentTool.name })}
+            tabIndex={0}
+            onFocus={() => setIsFocused(true)}
+          >
+            <TrashIcon className="h-4 w-4" />
+          </Button>
+        </OGDialogTrigger>
       </div>
       <OGDialogTemplate
         showCloseButton={false}
         title={localize('com_ui_delete_tool')}
-        mainClassName="px-0"
-        className="max-w-[450px]"
+        className="max-w-[28.125rem]"
         main={
-          <Label className="text-left text-sm font-medium">
-            {localize('com_ui_delete_tool_confirm')}
-          </Label>
+          <>
+            <div className="text-text-secondary flex w-full flex-col items-start gap-2 text-sm">
+              <p>
+                {localize('com_ui_delete_tool_confirm')}{' '}
+                <strong>&quot;{currentTool.name}&quot;</strong>?
+              </p>
+              {currentTool.description && (
+                <div className="flex items-start gap-2">
+                  <span className="text-text-secondary shrink-0">
+                    <CircleHelpIcon className="h-4 w-4" />
+                  </span>
+                  <p className="text-sm">{currentTool.description}</p>
+                </div>
+              )}
+            </div>
+          </>
         }
         selection={{
-          selectHandler: () => removeTool(currentTool.pluginKey),
+          selectHandler: () => removeTool(tool),
           selectClasses:
-            'bg-red-700 dark:bg-red-600 hover:bg-red-800 dark:hover:bg-red-800 transition-color duration-200 text-white',
+            'bg-surface-destructive hover:bg-surface-destructive-hover text-text-on-status',
           selectText: localize('com_ui_delete'),
         }}
       />

@@ -1,25 +1,24 @@
 const fs = require('fs');
 const path = require('path');
-const sharp = require('sharp');
-const { resizeImageBuffer } = require('./resize');
+const { logger } = require('@librechat/data-schemas');
+const { getStorageMetadata, convertImageBuffer } = require('@librechat/api');
 const { getStrategyFunctions } = require('../strategies');
-const { logger } = require('~/config');
+const { resizeImageBuffer } = require('./resize');
 
 /**
  * Converts an image file or buffer to target output type with specified resolution.
  *
- * @param {Express.Request} req - The request object, containing user and app configuration data.
+ * @param {ServerRequest} req - The request object, containing user and app configuration data.
  * @param {Buffer | Express.Multer.File} file - The file object, containing either a path or a buffer.
  * @param {'low' | 'high'} [resolution='high'] - The desired resolution for the output image.
  * @param {string} [basename=''] - The basename of the input file, if it is a buffer.
- * @returns {Promise<{filepath: string, bytes: number, width: number, height: number}>} An object containing the path, size, and dimensions of the converted image.
+ * @returns {Promise<{filepath: string, bytes: number, width: number, height: number, sha256: string, storageKey?: string, storageRegion?: string}>} Metadata and digest of the stored converted image.
  * @throws Throws an error if there is an issue during the conversion process.
  */
 async function convertImage(req, file, resolution = 'high', basename = '') {
   try {
+    const appConfig = req.config;
     let inputBuffer;
-    let outputBuffer;
-    let extension = path.extname(file.path ?? basename).toLowerCase();
 
     // Check if the input is a buffer or a file path
     if (Buffer.isBuffer(file)) {
@@ -36,31 +35,35 @@ async function convertImage(req, file, resolution = 'high', basename = '') {
       buffer: resizedBuffer,
       width,
       height,
+      type,
     } = await resizeImageBuffer(inputBuffer, resolution);
 
-    // Check if the file is already in target format; if it isn't, convert it:
-    const targetExtension = `.${req.app.locals.imageOutputType}`;
-    if (extension === targetExtension) {
-      outputBuffer = resizedBuffer;
-    } else {
-      outputBuffer = await sharp(resizedBuffer).toFormat(req.app.locals.imageOutputType).toBuffer();
-      extension = targetExtension;
-    }
+    const {
+      buffer: outputBuffer,
+      fileName: newFileName,
+      sha256,
+    } = await convertImageBuffer({
+      buffer: resizedBuffer,
+      type,
+      fileName: path.basename(file.path ?? basename),
+      outputType: appConfig.imageOutputType,
+    });
 
-    // Generate a new filename for the output file
-    const newFileName =
-      path.basename(file.path ?? basename, path.extname(file.path ?? basename)) + extension;
-
-    const { saveBuffer } = getStrategyFunctions(req.app.locals.fileStrategy);
+    const { saveBuffer } = getStrategyFunctions(appConfig.fileStrategy);
 
     const savedFilePath = await saveBuffer({
       userId: req.user.id,
       buffer: outputBuffer,
       fileName: newFileName,
+      tenantId: req.user.tenantId,
+    });
+    const storageMetadata = getStorageMetadata({
+      filepath: savedFilePath,
+      source: appConfig.fileStrategy,
     });
 
     const bytes = Buffer.byteLength(outputBuffer);
-    return { filepath: savedFilePath, bytes, width, height };
+    return { filepath: savedFilePath, ...storageMetadata, bytes, width, height, sha256 };
   } catch (err) {
     logger.error(err);
     throw err;

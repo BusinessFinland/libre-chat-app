@@ -1,195 +1,323 @@
+import { createElement } from 'react';
+import ReactMarkdown from 'react-markdown';
+import { render } from '@testing-library/react';
+import { math } from 'micromark-extension-math';
+import { mathFromMarkdown } from 'mdast-util-math';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import type { Options as ReactMarkdownOptions } from 'react-markdown';
+import {
+  getRemarkPlugins,
+  getRehypePlugins,
+} from '~/components/Chat/Messages/Content/markdownConfig';
+import {
+  getLoadedRehypeModules,
+  loadRehypeModules,
+} from '~/components/Chat/Messages/Content/rehype';
+import { singleDollarMath } from './latex';
 
-import { processLaTeX, preprocessLaTeX } from './latex';
+/** KaTeX and highlight.js load on first need in the app; load them up front here. */
+beforeAll(() => loadRehypeModules());
 
-describe('processLaTeX', () => {
-  test('returns the same string if no LaTeX patterns are found', () => {
-    const content = 'This is a test string without LaTeX';
-    expect(processLaTeX(content)).toBe(content);
-  });
+type SpecNode = {
+  type: string;
+  value?: string;
+  children?: SpecNode[];
+};
 
-  test('converts inline LaTeX expressions correctly', () => {
-    const content = 'This is an inline LaTeX expression: \\(x^2 + y^2 = z^2\\)';
-    const expected = 'This is an inline LaTeX expression: $x^2 + y^2 = z^2$';
-    expect(processLaTeX(content)).toBe(expected);
-  });
+/**
+ * Mirrors the production parser: `micromark-extension-math` resolves to
+ * `micromark-extension-llm-math` (vite alias in the app, moduleNameMapper here), with
+ * single-dollar spans handled exclusively by the `singleDollarMath` construct.
+ */
+const parse = (content: string): SpecNode =>
+  fromMarkdown(content, {
+    extensions: [math({ singleDollarTextMath: false }), singleDollarMath],
+    mdastExtensions: [mathFromMarkdown()],
+  }) as SpecNode;
 
-  test('converts block LaTeX expressions correctly', () => {
-    const content = 'This is a block LaTeX expression: \\[E = mc^2\\]';
-    const expected = 'This is a block LaTeX expression: $$E = mc^2$$';
-    expect(processLaTeX(content)).toBe(expected);
-  });
+const collect = (node: SpecNode, type: string, values: string[] = []): string[] => {
+  if (node.type === type && node.value !== undefined) {
+    values.push(node.value);
+  }
+  for (const child of node.children ?? []) {
+    collect(child, type, values);
+  }
+  return values;
+};
 
-  test('converts mixed LaTeX expressions correctly', () => {
-    const content = 'Inline \\(a + b = c\\) and block \\[x^2 + y^2 = z^2\\]';
-    const expected = 'Inline $a + b = c$ and block $$x^2 + y^2 = z^2$$';
-    expect(processLaTeX(content)).toBe(expected);
-  });
+const hasType = (node: SpecNode, type: string): boolean => {
+  if (node.type === type) {
+    return true;
+  }
+  return (node.children ?? []).some((child) => hasType(child, type));
+};
 
-  test('escapes dollar signs followed by a digit or space and digit', () => {
-    const content = 'Price is $50 and $ 100';
-    const expected = 'Price is \\$50 and \\$ 100';
-    expect(processLaTeX(content)).toBe(expected);
-  });
+const inlineMath = (content: string): string[] => collect(parse(content), 'inlineMath');
+const flowMath = (content: string): string[] => collect(parse(content), 'math');
+const textOf = (content: string): string => collect(parse(content), 'text').join('');
 
-  test('handles strings with no content', () => {
-    const content = '';
-    expect(processLaTeX(content)).toBe('');
-  });
-
-  test('does not alter already valid inline Markdown LaTeX', () => {
-    const content = 'This is a valid inline LaTeX: $x^2 + y^2 = z^2$';
-    expect(processLaTeX(content)).toBe(content);
-  });
-
-  test('does not alter already valid block Markdown LaTeX', () => {
-    const content = 'This is a valid block LaTeX: $$E = mc^2$$';
-    expect(processLaTeX(content)).toBe(content);
-  });
-
-  test('correctly processes a mix of valid Markdown LaTeX and LaTeX patterns', () => {
-    const content = 'Valid $a + b = c$ and LaTeX to convert \\(x^2 + y^2 = z^2\\)';
-    const expected = 'Valid $a + b = c$ and LaTeX to convert $x^2 + y^2 = z^2$';
-    expect(processLaTeX(content)).toBe(expected);
-  });
-
-  test('correctly handles strings with LaTeX and non-LaTeX dollar signs', () => {
-    const content = 'Price $100 and LaTeX \\(x^2 + y^2 = z^2\\)';
-    const expected = 'Price \\$100 and LaTeX $x^2 + y^2 = z^2$';
-    expect(processLaTeX(content)).toBe(expected);
-  });
-
-  test('ignores non-LaTeX content enclosed in dollar signs', () => {
-    const content = 'This is not LaTeX: $This is just text$';
-    expect(processLaTeX(content)).toBe(content);
-  });
-
-  test('correctly processes complex block LaTeX with line breaks', () => {
-    const complexBlockLatex = `Certainly! Here's an example of a mathematical formula written in LaTeX:
-
-    \\[
-    \\sum_{i=1}^{n} \\left( \\frac{x_i}{y_i} \\right)^2
-    \\]
-    
-    This formula represents the sum of the squares of the ratios of \\(x\\) to \\(y\\) for \\(n\\) terms, where \\(x_i\\) and \\(y_i\\) represent the values of \\(x\\) and \\(y\\) for each term.
-    
-    LaTeX is a typesetting system commonly used for mathematical and scientific documents. It provides a wide range of formatting options and symbols for expressing mathematical expressions.`;
-    const expectedOutput = `Certainly! Here's an example of a mathematical formula written in LaTeX:
-
-    $$
-    \\sum_{i=1}^{n} \\left( \\frac{x_i}{y_i} \\right)^2
-    $$
-    
-    This formula represents the sum of the squares of the ratios of $x$ to $y$ for $n$ terms, where $x_i$ and $y_i$ represent the values of $x$ and $y$ for each term.
-    
-    LaTeX is a typesetting system commonly used for mathematical and scientific documents. It provides a wide range of formatting options and symbols for expressing mathematical expressions.`;
-    expect(processLaTeX(complexBlockLatex)).toBe(expectedOutput);
-  });
-
-  describe('processLaTeX with code block exception', () => {
-    test('ignores dollar signs inside inline code', () => {
-      const content = 'This is inline code: `$100`';
-      expect(processLaTeX(content)).toBe(content);
-    });
-
-    test('ignores dollar signs inside multi-line code blocks', () => {
-      const content = '```\n$100\n# $1000\n```';
-      expect(processLaTeX(content)).toBe(content);
-    });
-
-    test('processes LaTeX outside of code blocks', () => {
+describe('singleDollarMath', () => {
+  describe('currency stays literal', () => {
+    test('Treasury buyback report (production bug)', () => {
       const content =
-        'Outside \\(x^2 + y^2 = z^2\\) and inside code block: ```\n$100\n# $1000\n```';
-      const expected = 'Outside $x^2 + y^2 = z^2$ and inside code block: ```\n$100\n# $1000\n```';
-      expect(processLaTeX(content)).toBe(expected);
+        'The U.S. Treasury said it would at least double long-dated bond buybacks, from $2bn to at least $4bn per operation starting Sept 9.';
+      expect(inlineMath(content)).toEqual([]);
+      expect(textOf(content)).toContain('from $2bn to at least $4bn per operation');
+    });
+
+    test('plain amounts', () => {
+      expect(inlineMath('Price is $50 and $100')).toEqual([]);
+      expect(inlineMath('$50 is $20 + $30')).toEqual([]);
+      expect(inlineMath('The price is $1,000,000 for this item.')).toEqual([]);
+      expect(inlineMath('Total: $29.50 plus tax')).toEqual([]);
+    });
+
+    test('abbreviated amounts', () => {
+      expect(inlineMath('Revenue: $5M to $10M, funding: $1.5B, price: $5K')).toEqual([]);
+      expect(inlineMath('$250k is 25% of $1M')).toEqual([]);
+      expect(inlineMath('More than $1bn in leveraged shorts, over $3bn total')).toEqual([]);
+    });
+
+    test('long decimals and large numbers', () => {
+      expect(inlineMath('You can win $1000000 or even $9999999.99!')).toEqual([]);
+      expect(inlineMath('Bitcoin: $0.00001234, Gas: $3.999, Rate: $1.234567890')).toEqual([]);
+      expect(
+        inlineMath('The total is $1157.90 (existing) + $500 (new investment) = $1657.90.'),
+      ).toEqual([]);
+    });
+
+    test('ranges with a punctuation dash reject on the trailing digit', () => {
+      expect(inlineMath('a $100-$200 range')).toEqual([]);
+      expect(inlineMath('a $100–$200 range')).toEqual([]);
+      expect(inlineMath('in the $10k-$20k band')).toEqual([]);
+    });
+
+    test('sums across a whole line', () => {
+      expect(inlineMath('- **Total Savings**: $500 + $200 + $150 = $850')).toEqual([]);
+    });
+
+    test('suffixed European style amounts', () => {
+      expect(inlineMath('Cela coûte 100$ et 200$ en Europe')).toEqual([]);
+    });
+
+    test('lone and trailing dollar signs', () => {
+      expect(inlineMath('A single $ sign should not be converted')).toEqual([]);
+      expect(inlineMath('The price hit $79,455 on')).toEqual([]);
+    });
+
+    test('amounts on separate lines of one paragraph', () => {
+      expect(inlineMath('Currency $100 and\nthen $200 later')).toEqual([]);
+    });
+  });
+
+  describe('single-dollar math parses', () => {
+    test('basic expressions', () => {
+      expect(inlineMath('Inline math: $x^2 + y^2 = z^2$')).toEqual(['x^2 + y^2 = z^2']);
+      expect(inlineMath('Equation: $f(x) = 2x + 3$ where x is a variable.')).toEqual([
+        'f(x) = 2x + 3',
+      ]);
+      expect(inlineMath('First $a + b = c$ and second $x^2 + y^2 = z^2$')).toEqual([
+        'a + b = c',
+        'x^2 + y^2 = z^2',
+      ]);
+    });
+
+    test('digit-led expressions are still math', () => {
+      expect(
+        inlineMath('- **Goldbach Conjecture**: $2n = p + q$ (every even integer > 2)'),
+      ).toEqual(['2n = p + q']);
+      expect(inlineMath('the answer is $3$.')).toEqual(['3']);
+      expect(inlineMath('an eigenvalue of $-1$ is expected')).toEqual(['-1']);
+    });
+
+    test('letters may follow the closer (ordinals)', () => {
+      expect(inlineMath('the $n$th term')).toEqual(['n']);
+    });
+
+    test('trailing punctuation after the closer', () => {
+      expect(inlineMath('The set is defined as $\\{x | x > 0\\}$.')).toEqual(['\\{x | x > 0\\}']);
+    });
+
+    test('physics expressions', () => {
+      const content = [
+        '- **Schrödinger Equation**: $i\\hbar\\frac{\\partial}{\\partial t}|\\psi\\rangle = \\hat{H}|\\psi\\rangle$',
+        '- **Einstein Field Equations**: $G_{\\mu\\nu} = \\frac{8\\pi G}{c^4} T_{\\mu\\nu}$',
+      ].join('\n');
+      expect(inlineMath(content)).toEqual([
+        'i\\hbar\\frac{\\partial}{\\partial t}|\\psi\\rangle = \\hat{H}|\\psi\\rangle',
+        'G_{\\mu\\nu} = \\frac{8\\pi G}{c^4} T_{\\mu\\nu}',
+      ]);
+    });
+
+    test('nested braces and subscripted products', () => {
+      expect(
+        inlineMath('Totient: $\\phi(n) = n \\prod_{p|n} \\left(1 - \\frac{1}{p}\\right)$'),
+      ).toEqual(['\\phi(n) = n \\prod_{p|n} \\left(1 - \\frac{1}{p}\\right)']);
+    });
+
+    test('escaped dollars stay inside the span', () => {
+      expect(inlineMath('Calculate $\\text{Total} = \\$500 + \\$200$')).toEqual([
+        '\\text{Total} = \\$500 + \\$200',
+      ]);
+      expect(inlineMath('The formula $f(x) = \\$2x$ represents cost')).toEqual(['f(x) = \\$2x']);
+    });
+
+    test('math and prices coexist', () => {
+      expect(inlineMath('Formula $x^2$ costs $25')).toEqual(['x^2']);
+      expect(inlineMath('LaTeX $x^2$ and price $50')).toEqual(['x^2']);
+      expect(inlineMath('Price $100 then equation $x + y = z$ then another price $50')).toEqual([
+        'x + y = z',
+      ]);
+    });
+
+    test('markdown characters inside math never form emphasis', () => {
+      const content = 'terms $a_1 + b_2$ and $c_{i}^{*}$ here';
+      expect(inlineMath(content)).toEqual(['a_1 + b_2', 'c_{i}^{*}']);
+      expect(hasType(parse(content), 'emphasis')).toBe(false);
+    });
+
+    test('mhchem passes through unmangled', () => {
+      expect(inlineMath('$\\ce{H2O}$ and $\\pu{123 J}$')).toEqual(['\\ce{H2O}', '\\pu{123 J}']);
+    });
+  });
+
+  describe('structural protection', () => {
+    test('inline code is untouchable', () => {
+      const content = 'Outside $x^2$ and inside code: `$100`';
+      expect(inlineMath(content)).toEqual(['x^2']);
+      expect(collect(parse(content), 'inlineCode')).toEqual(['$100']);
+    });
+
+    test('a span never swallows an inline code marker', () => {
+      const content = 'The error "invalid $lookup namespace" occurs when using `$lookup` operator';
+      expect(inlineMath(content)).toEqual([]);
+      expect(collect(parse(content), 'inlineCode')).toEqual(['$lookup']);
+    });
+
+    test('math and inline code coexist', () => {
+      const content = 'Use $x + y$ in math but `$lookup` in code';
+      expect(inlineMath(content)).toEqual(['x + y']);
+      expect(collect(parse(content), 'inlineCode')).toEqual(['$lookup']);
+    });
+
+    test('fenced code is untouchable', () => {
+      const content = '```\n$100\n$variable\n```\n\nOutside $x^2$';
+      expect(inlineMath(content)).toEqual(['x^2']);
+      expect(collect(parse(content), 'code')).toEqual(['$100\n$variable']);
+    });
+  });
+
+  describe('escapes and line boundaries', () => {
+    test('escaped dollars never open a span', () => {
+      expect(inlineMath('Already escaped \\$50 and \\$100')).toEqual([]);
+      expect(inlineMath('Escaped \\$x^2\\$ should not change')).toEqual([]);
+    });
+
+    test('single-dollar spans never cross lines', () => {
+      expect(inlineMath('This has $x\ny$ which spans lines')).toEqual([]);
+    });
+
+    test('a dangling escape abandons the span', () => {
+      expect(inlineMath('dangling $a\\')).toEqual([]);
+      expect(inlineMath('dangling $a\\\nnext line$')).toEqual([]);
+    });
+  });
+
+  describe('unambiguous delimiters are unaffected', () => {
+    test('double dollars, inline and flow', () => {
+      expect(inlineMath('This is valid: $$x^2 + y^2 = z^2$$')).toEqual(['x^2 + y^2 = z^2']);
+      expect(flowMath('$$\nE = mc^2\n$$')).toEqual(['E = mc^2']);
+    });
+
+    test('TeX brackets from the llm-math fork', () => {
+      expect(inlineMath('This is inline LaTeX: \\(x^2 + y^2 = z^2\\)')).toEqual([
+        'x^2 + y^2 = z^2',
+      ]);
+      const display = parse('\\[\nE = mc^2\n\\]');
+      expect([...collect(display, 'math'), ...collect(display, 'inlineMath')]).toEqual([
+        'E = mc^2',
+      ]);
+    });
+  });
+
+  describe('documented ambiguity limits', () => {
+    test('a trailing dollar-wrapped number still parses (Pandoc parity)', () => {
+      expect(inlineMath('Simple Interest: $A = P + Prt = $1,000 and = $1,100$')).toEqual(['1,100']);
+    });
+
+    test('unbalanced braces abandon the span', () => {
+      expect(inlineMath('weird $a}b$ y')).toEqual([]);
+      expect(inlineMath('open $a{b$ y')).toEqual([]);
     });
   });
 });
 
-describe('preprocessLaTeX', () => {
-  test('returns the same string if no LaTeX patterns are found', () => {
-    const content = 'This is a test string without LaTeX';
-    expect(preprocessLaTeX(content)).toBe(content);
+describe('getRemarkPlugins LaTeX wiring', () => {
+  /** The config's unified@10 `PluggableList` and react-markdown's unified@11 plugin types are structurally compatible but nominally distinct, as at the production call sites. */
+  const renderMarkdown = (content: string, latexParsing: boolean) => {
+    const remarkPlugins = getRemarkPlugins(latexParsing) as ReactMarkdownOptions['remarkPlugins'];
+    return render(createElement(ReactMarkdown, { remarkPlugins }, content));
+  };
+
+  test('currency renders literally through the full plugin chain', () => {
+    const { container } = renderMarkdown('from $2bn to at least $4bn per operation', true);
+    expect(container.querySelector('.math-inline')).toBeNull();
+    expect(container.textContent).toContain('from $2bn to at least $4bn per operation');
   });
 
-  test('escapes dollar signs followed by digits', () => {
-    const content = 'Price is $50 and $100';
-    const expected = 'Price is \\$50 and \\$100';
-    expect(preprocessLaTeX(content)).toBe(expected);
+  test('single-dollar math renders when enabled', () => {
+    const { container } = renderMarkdown('Equation $E=mc^2$ here', true);
+    const node = container.querySelector('.math-inline');
+    expect(node?.textContent).toBe('E=mc^2');
   });
 
-  test('does not escape dollar signs not followed by digits', () => {
-    const content = 'This $variable is not escaped';
-    expect(preprocessLaTeX(content)).toBe(content);
+  test('the toggle gates only single-dollar syntax', () => {
+    const single = renderMarkdown('Equation $E=mc^2$ here', false);
+    expect(single.container.querySelector('.math-inline')).toBeNull();
+    expect(single.container.textContent).toContain('$E=mc^2$');
+
+    const double = renderMarkdown('Equation $$E=mc^2$$ here', false);
+    expect(double.container.querySelector('.math-inline')).not.toBeNull();
+
+    const brackets = renderMarkdown('Equation \\(E=mc^2\\) here', false);
+    expect(brackets.container.querySelector('.math-inline')).not.toBeNull();
   });
 
-  test('preserves existing LaTeX expressions', () => {
-    const content = 'Inline $x^2 + y^2 = z^2$ and block $$E = mc^2$$';
-    expect(preprocessLaTeX(content)).toBe(content);
+  test('currency alongside citation anchors stays literal', () => {
+    const content =
+      'The U.S. Treasury said it would at least double long-dated bond buybacks, from $2bn to at least $4bn per operation starting Sept 9. turn0search4 That pushed long-end yields down.';
+    const { container } = renderMarkdown(content, true);
+    expect(container.querySelector('.math-inline')).toBeNull();
+    expect(container.textContent).toContain('from $2bn to at least $4bn per operation');
   });
 
-  test('handles mixed LaTeX and currency', () => {
-    const content = 'LaTeX $x^2$ and price $50';
-    const expected = 'LaTeX $x^2$ and price \\$50';
-    expect(preprocessLaTeX(content)).toBe(expected);
+  test('KaTeX renders the parsed spans without errors', () => {
+    const rehypePlugins = getRehypePlugins(
+      getLoadedRehypeModules(),
+    ) as ReactMarkdownOptions['rehypePlugins'];
+    const remarkPlugins = getRemarkPlugins(true) as ReactMarkdownOptions['remarkPlugins'];
+    const { container } = render(
+      createElement(
+        ReactMarkdown,
+        { remarkPlugins, rehypePlugins },
+        'Water is $\\ce{H2O}$ where $E=mc^2$ costs $2bn to at least $4bn.',
+      ),
+    );
+    expect(container.querySelectorAll('.katex')).toHaveLength(2);
+    expect(container.querySelector('.katex-error')).toBeNull();
+    expect(container.textContent).toContain('costs $2bn to at least $4bn.');
   });
 
-  test('converts LaTeX delimiters', () => {
-    const content = 'Brackets \\[x^2\\] and parentheses \\(y^2\\)';
-    const expected = 'Brackets $$x^2$$ and parentheses $y^2$';
-    expect(preprocessLaTeX(content)).toBe(expected);
-  });
-
-  test('escapes mhchem commands', () => {
-    const content = '$\\ce{H2O}$ and $\\pu{123 J}$';
-    const expected = '$\\\\ce{H2O}$ and $\\\\pu{123 J}$';
-    expect(preprocessLaTeX(content)).toBe(expected);
-  });
-
-  test('handles complex mixed content', () => {
-    const content = `
-      LaTeX inline $x^2$ and block $$y^2$$
-      Currency $100 and $200
-      Chemical $\\ce{H2O}$
-      Brackets \\[z^2\\]
-    `;
-    const expected = `
-      LaTeX inline $x^2$ and block $$y^2$$
-      Currency \\$100 and \\$200
-      Chemical $\\\\ce{H2O}$
-      Brackets $$z^2$$
-    `;
-    expect(preprocessLaTeX(content)).toBe(expected);
-  });
-
-  test('handles empty string', () => {
-    expect(preprocessLaTeX('')).toBe('');
-  });
-
-  test('preserves code blocks', () => {
-    const content = '```\n$100\n```\nOutside $200';
-    const expected = '```\n$100\n```\nOutside \\$200';
-    expect(preprocessLaTeX(content)).toBe(expected);
-  });
-
-  test('handles multiple currency values in a sentence', () => {
-    const content = 'I have $50 in my wallet and $100 in the bank.';
-    const expected = 'I have \\$50 in my wallet and \\$100 in the bank.';
-    expect(preprocessLaTeX(content)).toBe(expected);
-  });
-
-  test('preserves LaTeX expressions with numbers', () => {
-    const content = 'The equation is $f(x) = 2x + 3$ where x is a variable.';
-    expect(preprocessLaTeX(content)).toBe(content);
-  });
-
-  test('handles currency values with commas', () => {
-    const content = 'The price is $1,000,000 for this item.';
-    const expected = 'The price is \\$1,000,000 for this item.';
-    expect(preprocessLaTeX(content)).toBe(expected);
-  });
-
-  test('preserves LaTeX expressions with special characters', () => {
-    const content = 'The set is defined as $\\{x | x > 0\\}$.';
-    expect(preprocessLaTeX(content)).toBe(content);
+  test('currency and approx-tildes inside GFM table cells stay literal', () => {
+    const content = [
+      '| Date | Level | What happened |',
+      '|---|---|---|',
+      '| Aug 19 | ~$64,500 open | Treasury buyback news hits after hours turn0search4 |',
+      '| Aug 21 | $77,300, peak $79,455 | White House Clarity Act push |',
+    ].join('\n');
+    const { container } = renderMarkdown(content, true);
+    expect(container.querySelector('.math-inline')).toBeNull();
+    expect(container.textContent).toContain('$64,500 open');
+    expect(container.textContent).toContain('$77,300, peak $79,455');
   });
 });

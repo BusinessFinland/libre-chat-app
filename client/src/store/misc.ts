@@ -1,36 +1,46 @@
 import { atom } from 'recoil';
-import { TAttachment } from 'librechat-data-provider';
 import { atomWithLocalStorage } from './utils';
-import { BadgeItem } from '~/common';
 
 const hideBannerHint = atomWithLocalStorage('hideBannerHint', [] as string[]);
-
-const messageAttachmentsMap = atom<Record<string, TAttachment[] | undefined>>({
-  key: 'messageAttachmentsMap',
-  default: {},
-});
 
 const queriesEnabled = atom<boolean>({
   key: 'queriesEnabled',
   default: true,
 });
 
-const isEditingBadges = atom<boolean>({
-  key: 'isEditingBadges',
+const showShortcutsDialog = atom<boolean>({
+  key: 'showShortcutsDialog',
   default: false,
 });
 
-const chatBadges = atomWithLocalStorage<Pick<BadgeItem, 'id'>[]>('chatBadges', [
-  // When adding new badges, make sure to add them to useChatBadges.ts as well and add them as last item
-  // DO NOT CHANGE THE ORDER OF THE BADGES ALREADY IN THE ARRAY
-  { id: '1' },
-  // { id: '2' },
-]);
+export type KeyboardDeleteTarget = {
+  conversationId: string;
+  title: string;
+};
+
+const keyboardDeleteTarget = atom<KeyboardDeleteTarget | null>({
+  key: 'keyboardDeleteTarget',
+  default: null,
+});
+
+export type ShortcutOverride = {
+  mac: string | null;
+  other: string | null;
+};
+
+const customShortcuts = atomWithLocalStorage<Record<string, ShortcutOverride>>(
+  'customKeyboardShortcuts',
+  {},
+);
+
+/** When false, no keyboard shortcut fires and the UI stops advertising them. */
+const shortcutsEnabled = atomWithLocalStorage<boolean>('keyboardShortcutsEnabled', true);
 
 export default {
   hideBannerHint,
-  messageAttachmentsMap,
   queriesEnabled,
-  isEditingBadges,
-  chatBadges,
+  showShortcutsDialog,
+  keyboardDeleteTarget,
+  customShortcuts,
+  shortcutsEnabled,
 };

@@ -1,12 +1,16 @@
 const path = require('path');
 require('module-alias')({ base: path.resolve(__dirname, '..', 'api') });
-const User = require('../api/models/User');
+const mongoose = require('mongoose');
+const { User } = require('@librechat/data-schemas').createModels(mongoose);
 const connect = require('./connect');
 
 const listUsers = async () => {
   try {
     await connect();
-    const users = await User.find({}, 'email provider avatar username name createdAt');
+    const users = await User.find(
+      {},
+      'email provider avatar username name createdAt termsAccepted termsAcceptedAt termsAcceptedSource',
+    );
 
     console.log('\nUser List:');
     console.log('----------------------------------------');
@@ -17,6 +21,12 @@ const listUsers = async () => {
       console.log(`Name: ${user.name || 'N/A'}`);
       console.log(`Provider: ${user.provider || 'email'}`);
       console.log(`Created: ${user.createdAt}`);
+      console.log(`Terms Accepted: ${user.termsAccepted ? 'Yes' : 'No'}`);
+      console.log(
+        `Terms Accepted At: ${user.termsAcceptedAt ? user.termsAcceptedAt.toISOString() : 'N/A'}${
+          user.termsAcceptedSource === 'migration' ? ' (backfilled)' : ''
+        }`,
+      );
       console.log('----------------------------------------');
     });
 

@@ -1,31 +1,5 @@
-import mongoose, { Schema, Document } from 'mongoose';
-
-export interface IAction extends Document {
-  user: mongoose.Types.ObjectId;
-  action_id: string;
-  type: string;
-  settings?: unknown;
-  agent_id?: string;
-  assistant_id?: string;
-  metadata: {
-    api_key?: string;
-    auth: {
-      authorization_type?: string;
-      custom_auth_header?: string;
-      type: 'service_http' | 'oauth' | 'none';
-      authorization_content_type?: string;
-      authorization_url?: string;
-      client_url?: string;
-      scope?: string;
-      token_exchange_method: 'default_post' | 'basic_auth_header' | null;
-    };
-    domain: string;
-    privacy_policy_url?: string;
-    raw_spec?: string;
-    oauth_client_id?: string;
-    oauth_client_secret?: string;
-  };
-}
+import mongoose, { Schema } from 'mongoose';
+import type { IAction } from '~/types';
 
 // Define the Auth sub-schema with type-safety.
 const AuthSchema = new Schema(
@@ -42,7 +16,7 @@ const AuthSchema = new Schema(
   { _id: false },
 );
 
-const Action = new Schema<IAction>({
+const Action: mongoose.Schema<IAction> = new Schema<IAction>({
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -59,8 +33,14 @@ const Action = new Schema<IAction>({
     default: 'action_prototype',
   },
   settings: Schema.Types.Mixed,
-  agent_id: String,
-  assistant_id: String,
+  agent_id: {
+    type: String,
+    index: true,
+  },
+  assistant_id: {
+    type: String,
+    index: true,
+  },
   metadata: {
     api_key: String,
     auth: AuthSchema,
@@ -72,6 +52,10 @@ const Action = new Schema<IAction>({
     raw_spec: String,
     oauth_client_id: String,
     oauth_client_secret: String,
+  },
+  tenantId: {
+    type: String,
+    index: true,
   },
 });
 

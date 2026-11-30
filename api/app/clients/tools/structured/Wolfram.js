@@ -1,14 +1,25 @@
 /* eslint-disable no-useless-escape */
 const axios = require('axios');
-const { z } = require('zod');
-const { Tool } = require('@langchain/core/tools');
-const { logger } = require('~/config');
+const { formatToolError, toolRequestBudget, WOLFRAM_STATUS_TEXT } = require('@librechat/api');
+const { Tool } = require('@librechat/agents/langchain/tools');
+
+const wolframJsonSchema = {
+  type: 'object',
+  properties: {
+    input: {
+      type: 'string',
+      description: 'Natural language query to WolframAlpha following the guidelines',
+    },
+  },
+  required: ['input'],
+};
 
 class WolframAlphaAPI extends Tool {
   constructor(fields) {
     super();
     /* Used to initialize the Tool without necessary variables. */
     this.override = fields.override ?? false;
+    this.timeouts = fields.timeouts;
 
     this.name = 'wolfram';
     this.apiKey = fields.WOLFRAM_APP_ID || this.getAppId();
@@ -41,19 +52,19 @@ class WolframAlphaAPI extends Tool {
     // -- Do not explain each step unless user input is needed. Proceed directly to making a better API call based on the available assumptions.`;
     this.description = `WolframAlpha offers computation, math, curated knowledge, and real-time data. It handles natural language queries and performs complex calculations.
     Follow the guidelines to get the best results.`;
-    this.schema = z.object({
-      input: z.string().describe('Natural language query to WolframAlpha following the guidelines'),
-    });
+    this.schema = wolframJsonSchema;
+  }
+
+  static get jsonSchema() {
+    return wolframJsonSchema;
   }
 
   async fetchRawText(url) {
-    try {
-      const response = await axios.get(url, { responseType: 'text' });
-      return response.data;
-    } catch (error) {
-      logger.error('[WolframAlphaAPI] Error fetching raw text:', error);
-      throw error;
-    }
+    const response = await axios.get(url, {
+      responseType: 'text',
+      ...toolRequestBudget(this.timeouts),
+    });
+    return response.data;
   }
 
   getAppId() {
@@ -81,13 +92,7 @@ class WolframAlphaAPI extends Tool {
       const response = await this.fetchRawText(url);
       return response;
     } catch (error) {
-      if (error.response && error.response.data) {
-        logger.error('[WolframAlphaAPI] Error data:', error);
-        return error.response.data;
-      } else {
-        logger.error('[WolframAlphaAPI] Error querying Wolfram Alpha', error);
-        return 'There was an error querying Wolfram Alpha.';
-      }
+      return formatToolError(error, 'Wolfram|Alpha', WOLFRAM_STATUS_TEXT);
     }
   }
 }

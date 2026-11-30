@@ -1,10 +1,12 @@
 import {
   parseConvo,
   EModelEndpoint,
-  isAssistantsEndpoint,
   isAgentsEndpoint,
+  isEphemeralAgentId,
+  isAssistantsEndpoint,
 } from 'librechat-data-provider';
-import type { TConversation, EndpointSchemaKey } from 'librechat-data-provider';
+import type { TConversation, TPreset, EndpointSchemaKey } from 'librechat-data-provider';
+import { clearModelForNonEphemeralAgent } from './endpoints';
 import { getLocalStorageItems } from './localStorage';
 
 const buildDefaultConvo = ({
@@ -12,11 +14,13 @@ const buildDefaultConvo = ({
   conversation,
   endpoint = null,
   lastConversationSetup,
+  defaultParamsEndpoint,
 }: {
-  models: string[];
+  models?: string[];
   conversation: TConversation;
   endpoint?: EModelEndpoint | null;
-  lastConversationSetup: TConversation | null;
+  lastConversationSetup: Partial<TConversation | TPreset> | null;
+  defaultParamsEndpoint?: string | null;
 }): TConversation => {
   const { lastSelectedModel, lastSelectedTools } = getLocalStorageItems();
   const endpointType = lastConversationSetup?.endpointType ?? conversation.endpointType;
@@ -29,36 +33,29 @@ const buildDefaultConvo = ({
     };
   }
 
-  const availableModels = models;
-  const model = lastConversationSetup?.model ?? lastSelectedModel?.[endpoint] ?? '';
-  const secondaryModel: string | null =
-    endpoint === EModelEndpoint.gptPlugins
-      ? (lastConversationSetup?.agentOptions?.model ?? lastSelectedModel?.secondaryModel ?? null)
-      : null;
-
-  let possibleModels: string[], secondaryModels: string[];
-
-  if (availableModels.includes(model)) {
-    possibleModels = [model, ...availableModels];
-  } else {
-    possibleModels = [...availableModels];
-  }
-
-  if (secondaryModel != null && secondaryModel !== '' && availableModels.includes(secondaryModel)) {
-    secondaryModels = [secondaryModel, ...availableModels];
-  } else {
-    secondaryModels = [...availableModels];
-  }
+  // A model belongs to its endpoint, whether restored, supplied, or discovered.
+  const presetMatches =
+    lastConversationSetup?.endpoint == null || lastConversationSetup.endpoint === endpoint;
+  const conversationMatches = conversation.endpoint == null || conversation.endpoint === endpoint;
+  const model =
+    (presetMatches ? lastConversationSetup?.model : undefined) ??
+    (conversationMatches ? conversation.model : undefined) ??
+    (isAssistantsEndpoint(endpoint) ? undefined : lastSelectedModel?.[endpoint]);
+  const possibleModels = model ? [model] : models;
 
   const convo = parseConvo({
     endpoint: endpoint as EndpointSchemaKey,
     endpointType: endpointType as EndpointSchemaKey,
-    conversation: lastConversationSetup,
-    possibleValues: {
-      models: possibleModels,
-      secondaryModels,
-    },
+    conversation: presetMatches
+      ? lastConversationSetup
+      : { ...lastConversationSetup, model: undefined },
+    possibleValues: possibleModels ? { models: possibleModels } : undefined,
+    defaultParamsEndpoint,
   });
+
+  if (!model && models == null && convo) {
+    convo.model = undefined;
+  }
 
   const defaultConvo = {
     ...conversation,
@@ -77,9 +74,16 @@ const buildDefaultConvo = ({
   // Ensures agent_id is always defined
   const agentId = convo?.agent_id ?? '';
   const defaultAgentId = lastConversationSetup?.agent_id ?? '';
-  if (isAgentsEndpoint(endpoint) && !defaultAgentId && agentId) {
+  if (
+    isAgentsEndpoint(endpoint) &&
+    agentId &&
+    (!defaultAgentId || isEphemeralAgentId(defaultAgentId))
+  ) {
     defaultConvo.agent_id = agentId;
   }
+
+  // Clear model for non-ephemeral agents - agents use their configured model internally
+  clearModelForNonEphemeralAgent(defaultConvo);
 
   defaultConvo.tools = lastConversationSetup?.tools ?? lastSelectedTools ?? defaultConvo.tools;
 

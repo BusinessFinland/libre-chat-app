@@ -1,47 +1,97 @@
 const { FileSources } = require('librechat-data-provider');
-const { createUser, updateUser, getUserById } = require('~/models/userMethods');
+const { getBalanceConfig, provisionSocialUser } = require('@librechat/api');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { resizeAvatar } = require('~/server/services/Files/images/avatar');
+const { getAppConfig } = require('~/server/services/Config');
+const { updateUser, getUserById, findBalanceByUser, createUserIfAbsent } = require('~/models');
 
 /**
- * Updates the avatar URL of an existing user. If the user's avatar URL does not include the query parameter
+ * Updates the avatar URL and email of an existing user. If the user's avatar URL does not include the query parameter
  * '?manual=true', it updates the user's avatar with the provided URL. For local file storage, it directly updates
  * the avatar URL, while for other storage types, it processes the avatar URL using the specified file strategy.
+ * Also updates the email if it has changed (e.g., when a Google Workspace email is updated).
  *
- * @param {MongoUser} oldUser - The existing user object that needs to be updated.
+ * @param {IUser} oldUser - The existing user object that needs to be updated.
  * @param {string} avatarUrl - The new avatar URL to be set for the user.
+ * @param {AppConfig} appConfig - The application configuration object.
+ * @param {string} [email] - Optional. The new email address to update if it has changed.
  *
  * @returns {Promise<void>}
- *          The function updates the user's avatar and saves the user object. It does not return any value.
+ *          The function updates the user's avatar and/or email and saves the user object. It does not return any value.
  *
  * @throws {Error} Throws an error if there's an issue saving the updated user object.
  */
-const handleExistingUser = async (oldUser, avatarUrl) => {
-  const fileStrategy = process.env.CDN_PROVIDER;
+const handleExistingUser = async (oldUser, avatarUrl, appConfig, email) => {
+  const fileStrategy = appConfig?.fileStrategy ?? process.env.CDN_PROVIDER;
   const isLocal = fileStrategy === FileSources.local;
+  const updates = {};
 
   let updatedAvatar = false;
-  if (isLocal && (oldUser.avatar === null || !oldUser.avatar.includes('?manual=true'))) {
+  const hasManualFlag =
+    typeof oldUser?.avatar === 'string' && oldUser.avatar.includes('?manual=true');
+
+  if (avatarUrl && isLocal && (!oldUser?.avatar || !hasManualFlag)) {
     updatedAvatar = avatarUrl;
-  } else if (!isLocal && (oldUser.avatar === null || !oldUser.avatar.includes('?manual=true'))) {
+  } else if (avatarUrl && !isLocal && (!oldUser?.avatar || !hasManualFlag)) {
     const userId = oldUser._id;
     const resizedBuffer = await resizeAvatar({
       userId,
       input: avatarUrl,
     });
     const { processAvatar } = getStrategyFunctions(fileStrategy);
-    updatedAvatar = await processAvatar({ buffer: resizedBuffer, userId });
+    updatedAvatar = await processAvatar({ buffer: resizedBuffer, userId, manual: 'false' });
   }
 
   if (updatedAvatar) {
-    await updateUser(oldUser._id, { avatar: updatedAvatar });
+    updates.avatar = updatedAvatar;
   }
+
+  /** Update email if it has changed */
+  if (email && email.trim() !== oldUser.email) {
+    updates.email = email.trim();
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await updateUser(oldUser._id, updates);
+  }
+};
+
+/**
+ * Processes a newly created social user's avatar through the file strategy (a local strategy keeps
+ * the provider URL) and returns the stored user.
+ *
+ * @param {string} newUserId - The new user's id.
+ * @param {string} avatarUrl - The provider's avatar URL.
+ * @param {AppConfig} appConfig - The application configuration object.
+ * @returns {Promise<User>}
+ */
+const finishNewSocialUser = async (newUserId, avatarUrl, appConfig) => {
+  const fileStrategy = appConfig?.fileStrategy ?? process.env.CDN_PROVIDER;
+  const isLocal = fileStrategy === FileSources.local;
+
+  if (avatarUrl && !isLocal) {
+    const resizedBuffer = await resizeAvatar({
+      userId: newUserId,
+      input: avatarUrl,
+    });
+    const { processAvatar } = getStrategyFunctions(fileStrategy);
+    const avatar = await processAvatar({
+      buffer: resizedBuffer,
+      userId: newUserId,
+      manual: 'false',
+    });
+    await updateUser(newUserId, { avatar });
+  }
+
+  return await getUserById(newUserId);
 };
 
 /**
  * Creates a new user with the provided user details. If the file strategy is not local, the avatar URL is
  * processed using the specified file strategy. The new user is saved to the database with the processed or
- * original avatar URL.
+ * original avatar URL. The account is admitted under the config of the role it is created with, so an email
+ * domain that config excludes fails the login before anything is created. When a concurrent first login
+ * created the account first, that account is handled as an existing user instead.
  *
  * @param {Object} params - The parameters object for user creation.
  * @param {string} params.email - The email of the new user.
@@ -52,6 +102,7 @@ const handleExistingUser = async (oldUser, avatarUrl) => {
  * @param {string} params.username - The username of the new user.
  * @param {string} params.name - The name of the new user.
  * @param {boolean} [params.emailVerified=false] - Optional. Indicates whether the user's email is verified. Defaults to false.
+ * @param {SocialUserLookup} params.lookup - The login's lookup, repeated when the insert loses a concurrent first login.
  *
  * @returns {Promise<User>}
  *          A promise that resolves to the newly created user object.
@@ -67,33 +118,27 @@ const createSocialUser = async ({
   username,
   name,
   emailVerified,
-}) => {
-  const update = {
-    email,
-    avatar: avatarUrl,
-    provider,
-    [providerKey]: providerId,
-    username,
-    name,
-    emailVerified,
-  };
-
-  const newUserId = await createUser(update);
-  const fileStrategy = process.env.CDN_PROVIDER;
-  const isLocal = fileStrategy === FileSources.local;
-
-  if (!isLocal) {
-    const resizedBuffer = await resizeAvatar({
-      userId: newUserId,
-      input: avatarUrl,
-    });
-    const { processAvatar } = getStrategyFunctions(fileStrategy);
-    const avatar = await processAvatar({ buffer: resizedBuffer, userId: newUserId });
-    await updateUser(newUserId, { avatar });
-  }
-
-  return await getUserById(newUserId);
-};
+  lookup,
+}) =>
+  provisionSocialUser({
+    lookup,
+    newUser: {
+      email,
+      avatar: avatarUrl,
+      provider,
+      [providerKey]: providerId,
+      username,
+      name,
+      emailVerified,
+    },
+    getBalanceConfig,
+    getAppConfig,
+    createUserIfAbsent,
+    findBalanceByUser,
+    finishNewUser: (user, appConfig) => finishNewSocialUser(user._id, avatarUrl, appConfig),
+    refreshExistingUser: (user, accountConfig) =>
+      handleExistingUser(user, avatarUrl, accountConfig, email),
+  });
 
 module.exports = {
   handleExistingUser,

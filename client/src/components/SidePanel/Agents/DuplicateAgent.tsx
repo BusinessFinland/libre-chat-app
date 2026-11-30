@@ -1,7 +1,7 @@
-import { CopyIcon } from 'lucide-react';
+import { CopyPlus } from 'lucide-react';
+import { useToastContext, TooltipAnchor, Button } from '@librechat/client';
 import { useDuplicateAgentMutation } from '~/data-provider';
-import { cn, removeFocusOutlines } from '~/utils';
-import { useToastContext } from '~/Providers';
+import { isEphemeralAgent } from '~/common';
 import { useLocalize } from '~/hooks';
 
 export default function DuplicateAgent({ agent_id }: { agent_id: string }) {
@@ -24,7 +24,7 @@ export default function DuplicateAgent({ agent_id }: { agent_id: string }) {
     },
   });
 
-  if (!agent_id) {
+  if (isEphemeralAgent(agent_id)) {
     return null;
   }
 
@@ -33,18 +33,23 @@ export default function DuplicateAgent({ agent_id }: { agent_id: string }) {
   };
 
   return (
-    <button
-      className={cn(
-        'btn btn-neutral border-token-border-light relative h-9 rounded-lg font-medium',
-        removeFocusOutlines,
-      )}
-      aria-label={localize('com_ui_duplicate') + ' ' + localize('com_ui_agent')}
-      type="button"
-      onClick={handleDuplicate}
-    >
-      <div className="flex w-full items-center justify-center gap-2 text-primary">
-        <CopyIcon className="size-4" />
-      </div>
-    </button>
+    <TooltipAnchor
+      description={localize('com_ui_duplicate_agent')}
+      side="top"
+      render={
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-9"
+          aria-label={localize('com_ui_duplicate_agent')}
+          type="button"
+          onClick={handleDuplicate}
+        >
+          <div className="text-text-primary flex w-full items-center justify-center gap-2">
+            <CopyPlus className="size-4" />
+          </div>
+        </Button>
+      }
+    />
   );
 }

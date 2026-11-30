@@ -1,97 +1,51 @@
+const mongoose = require('mongoose');
 const {
-  comparePassword,
-  deleteUserById,
-  generateToken,
-  getUserById,
-  updateUser,
-  createUser,
-  countUsers,
-  findUser,
-} = require('./userMethods');
+  createMethods,
+  createToolFavoriteMethods,
+  createPostgresFavoriteBackend,
+} = require('@librechat/data-schemas');
 const {
-  findFileById,
-  createFile,
-  updateFile,
-  deleteFile,
-  deleteFiles,
-  getFiles,
-  updateFileUsage,
-} = require('./File');
-const {
-  getMessage,
-  getMessages,
-  saveMessage,
-  recordMessage,
-  updateMessage,
-  deleteMessagesSince,
-  deleteMessages,
-} = require('./Message');
-const {
-  createSession,
-  findSession,
-  updateExpiration,
-  deleteSession,
-  deleteAllUserSessions,
-  generateRefreshToken,
-  countActiveSessions,
-} = require('./Session');
-const { getConvoTitle, getConvo, saveConvo, deleteConvos } = require('./Conversation');
-const { getPreset, getPresets, savePreset, deletePresets } = require('./Preset');
-const { createToken, findToken, updateToken, deleteTokens } = require('./Token');
-const Balance = require('./Balance');
-const User = require('./User');
-const Key = require('./Key');
+  matchModelName,
+  findMatchingPattern,
+  isDeploymentSkillId,
+  createMessageBudgetReader,
+  createFavoriteRuntime,
+  getPersistenceConfig,
+  createChannelStorageConfigReader,
+} = require('@librechat/api');
+const getLogStores = require('~/cache/getLogStores');
+
+const messageBudget = createMessageBudgetReader();
+const channelStorageConfig = createChannelStorageConfigReader();
+
+const favorites = createFavoriteRuntime(
+  createToolFavoriteMethods(mongoose),
+  process.env,
+  createPostgresFavoriteBackend,
+);
+
+const methods = createMethods(mongoose, {
+  toolFavorites: favorites.methods,
+  matchModelName,
+  findMatchingPattern,
+  isExternalSkillId: isDeploymentSkillId,
+  getCache: getLogStores,
+  getChannelStorageConfig: channelStorageConfig.getConfig,
+  getMCPAppMessageBudget: messageBudget.getBudget,
+});
+
+const seedDatabase = async () => {
+  await methods.initializeRoles();
+  await methods.seedDefaultRoles();
+  await methods.ensureDefaultCategories();
+  await methods.seedSystemGrants();
+};
 
 module.exports = {
-  comparePassword,
-  deleteUserById,
-  generateToken,
-  getUserById,
-  updateUser,
-  createUser,
-  countUsers,
-  findUser,
-
-  findFileById,
-  createFile,
-  updateFile,
-  deleteFile,
-  deleteFiles,
-  getFiles,
-  updateFileUsage,
-
-  getMessage,
-  getMessages,
-  saveMessage,
-  recordMessage,
-  updateMessage,
-  deleteMessagesSince,
-  deleteMessages,
-
-  getConvoTitle,
-  getConvo,
-  saveConvo,
-  deleteConvos,
-
-  getPreset,
-  getPresets,
-  savePreset,
-  deletePresets,
-
-  createToken,
-  findToken,
-  updateToken,
-  deleteTokens,
-
-  createSession,
-  findSession,
-  updateExpiration,
-  deleteSession,
-  deleteAllUserSessions,
-  generateRefreshToken,
-  countActiveSessions,
-
-  User,
-  Key,
-  Balance,
+  ...methods,
+  initializeFavorites: (config) => favorites.initialize(getPersistenceConfig(config)),
+  closeFavorites: favorites.close,
+  initializeMessageBudget: messageBudget.initialize,
+  initializeChannelStorageConfig: channelStorageConfig.initialize,
+  seedDatabase,
 };

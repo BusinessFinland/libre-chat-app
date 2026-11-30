@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { OptionTypes } from 'librechat-data-provider';
+import { Label, Dropdown, HoverCard, HoverCardTrigger } from '@librechat/client';
 import type { DynamicSettingProps } from 'librechat-data-provider';
-import { Label, HoverCard, HoverCardTrigger, SelectDropDown } from '~/components/ui';
 import { TranslationKeys, useLocalize, useParameterEffects } from '~/hooks';
 import { useChatContext } from '~/Providers';
 import OptionHover from './OptionHover';
@@ -28,6 +28,7 @@ function DynamicDropdown({
   conversation,
 }: DynamicSettingProps) {
   const localize = useLocalize();
+  const labelId = useId();
   const { preset } = useChatContext();
   const [inputValue, setInputValue] = useState<string | null>(null);
 
@@ -63,6 +64,8 @@ function DynamicDropdown({
     return null;
   }
 
+  const labelText = labelCode ? (localize(label as TranslationKeys) ?? label) : label || settingKey;
+
   return (
     <div
       className={cn(
@@ -71,37 +74,45 @@ function DynamicDropdown({
       )}
     >
       <HoverCard openDelay={300}>
-        <HoverCardTrigger className="grid w-full items-center gap-2">
+        <HoverCardTrigger className="grid h-full w-full content-between items-center gap-2">
           {showLabel === true && (
             <div className="flex w-full justify-between">
-              <Label
-                htmlFor={`${settingKey}-dynamic-dropdown`}
-                className="text-left text-sm font-medium"
-              >
-                {labelCode ? localize(label as TranslationKeys) ?? label : label || settingKey}
+              <Label id={labelId} className="text-start text-xs font-medium">
+                {labelText}
                 {showDefault && (
-                  <small className="opacity-40">
+                  <small className="high-contrast:opacity-100 opacity-40">
                     ({localize('com_endpoint_default')}: {defaultValue})
                   </small>
                 )}
               </Label>
             </div>
           )}
-          <SelectDropDown
-            showLabel={false}
-            emptyTitle={true}
+          <Dropdown
+            variant="field"
+            testId="select-dropdown-button"
+            aria-labelledby={showLabel === true ? labelId : undefined}
+            ariaLabel={showLabel === true ? undefined : labelText}
             disabled={readonly}
-            value={selectedValue}
-            setValue={handleChange}
-            availableValues={options}
-            containerClassName="w-full"
-            id={`${settingKey}-dynamic-dropdown`}
-            placeholder={placeholderCode ? localize(placeholder as TranslationKeys) ?? placeholder : placeholder}
+            value={selectedValue ?? ''}
+            onChange={handleChange}
+            options={options}
+            searchable={options.length > 10}
+            searchPlaceholder={localize('com_ui_search')}
+            searchEmptyText={localize('com_ui_no_results_found')}
+            placeholder={
+              placeholderCode
+                ? (localize(placeholder as TranslationKeys) ?? placeholder)
+                : placeholder
+            }
           />
         </HoverCardTrigger>
         {description && (
           <OptionHover
-            description={descriptionCode ? localize(description as TranslationKeys) ?? description : description}
+            description={
+              descriptionCode
+                ? (localize(description as TranslationKeys) ?? description)
+                : description
+            }
             side={ESide.Left}
           />
         )}

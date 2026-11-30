@@ -38,8 +38,8 @@ jobs:
     env:
       NODE_ENV: CI
       JWT_SECRET: ci-only-jwt-secret
-      CREDS_KEY: 0000000000000000000000000000000000000000000000000000000000000000
-      CREDS_IV: 00000000000000000000000000000000
+      CREDS_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+      CREDS_IV: "00000000000000000000000000000000"
       BAN_VIOLATIONS: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,39 +47,51 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 20
+          # The Node version upstream builds with, so it moves with each merge.
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run build:data-provider
-      - run: npm run build:mcp
       - run: npm run build:data-schemas
+      - run: npm run build:api
       - name: Test fixtures
         run: |
           mkdir -p api/data && echo '{}' > api/data/auth.json
           cp api/test/.env.test.example api/test/.env.test
       - name: api
-        run: cd api && npm run test:ci
+        run: npm run test:api
+      - name: packages/api
+        run: npm run test:packages:api
       - name: data-provider
-        run: cd packages/data-provider && npm run test:ci
-      - name: mcp
-        run: cd packages/mcp && npm run test:ci
+        run: npm run test:packages:data-provider
+      - name: data-schemas
+        run: npm run test:packages:data-schemas
 
   frontend:
-    name: frontend unit tests
+    name: frontend unit tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # As upstream's frontend-review.yml: two shards and a larger heap. In one
+    # process the client suite's timing-sensitive tests (hovercards) fail.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 20
+          # The Node version upstream builds with, so it moves with each merge.
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run frontend:ci
       - name: client
-        run: cd client && npm run test:ci
+        run: cd client && npm run test:ci -- --shard=${{ matrix.shard }}/2
 
   image:
     name: image build

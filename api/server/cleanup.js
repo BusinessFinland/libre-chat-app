@@ -1,36 +1,57 @@
-const { logger } = require('~/config');
+const { logger } = require('@librechat/data-schemas');
 
-// WeakMap to hold temporary data associated with requests
-const requestDataMap = new WeakMap();
+const graphPropsToClean = [
+  'handlerRegistry',
+  'runId',
+  'tools',
+  'signal',
+  'config',
+  'messages',
+  'contentData',
+  'stepKeyIds',
+  'contentIndexMap',
+  'toolCallStepIds',
+  'messageIdsByStepKey',
+  'messageStepHasToolCalls',
+  'prelimMessageIdsByStepKey',
+  'startIndex',
+  'defaultAgentId',
+  'dispatchReasoningDelta',
+  'compileOptions',
+  'invokedToolIds',
+  'overrideModel',
+];
 
-const FinalizationRegistry = global.FinalizationRegistry || null;
+const graphRunnablePropsToClean = [
+  'lc_serializable',
+  'lc_kwargs',
+  'lc_runnable',
+  'name',
+  'lc_namespace',
+  'lg_is_pregel',
+  'nodes',
+  'channels',
+  'inputChannels',
+  'outputChannels',
+  'autoValidate',
+  'streamMode',
+  'streamChannels',
+  'interruptAfter',
+  'interruptBefore',
+  'stepTimeout',
+  'debug',
+  'checkpointer',
+  'retryPolicy',
+  'config',
+  'store',
+  'triggerToNodes',
+  'cache',
+  'description',
+  'metaRegistry',
+];
 
 /**
- * FinalizationRegistry to clean up client objects when they are garbage collected.
- * This is used to prevent memory leaks and ensure that client objects are
- * properly disposed of when they are no longer needed.
- * The registry holds a weak reference to the client object and a cleanup
- * callback that is called when the client object is garbage collected.
- * The callback can be used to perform any necessary cleanup operations,
- * such as removing event listeners or freeing up resources.
- */
-const clientRegistry = FinalizationRegistry
-  ? new FinalizationRegistry((heldValue) => {
-    try {
-      // This will run when the client is garbage collected
-      if (heldValue && heldValue.userId) {
-        logger.debug(`[FinalizationRegistry] Cleaning up client for user ${heldValue.userId}`);
-      } else {
-        logger.debug('[FinalizationRegistry] Cleaning up client');
-      }
-    } catch (e) {
-      // Ignore errors
-    }
-  })
-  : null;
-
-/**
- * Cleans up the client object by removing references to its properties.
+ * Cleans up the client object by removing potential circular references to its properties.
  * This is useful for preventing memory leaks and ensuring that the client
  * and its properties can be garbage collected when it is no longer needed.
  */
@@ -55,6 +76,9 @@ function disposeClient(client) {
     if (client.responseMessageId) {
       client.responseMessageId = null;
     }
+    if (client.parentMessageId) {
+      client.parentMessageId = null;
+    }
     if (client.message_file_map) {
       client.message_file_map = null;
     }
@@ -69,9 +93,6 @@ function disposeClient(client) {
     }
     if (client.maxContextTokens) {
       client.maxContextTokens = null;
-    }
-    if (client.contextStrategy) {
-      client.contextStrategy = null;
     }
     if (client.currentDateString) {
       client.currentDateString = null;
@@ -103,9 +124,6 @@ function disposeClient(client) {
     if (client.isVisionModel) {
       client.isVisionModel = null;
     }
-    if (client.isChatCompletion !== undefined) {
-      client.isChatCompletion = null;
-    }
     if (client.contextHandlers) {
       client.contextHandlers = null;
     }
@@ -134,14 +152,11 @@ function disposeClient(client) {
     if (client.message_delta) {
       client.message_delta = null;
     }
-    if (client.isClaude3 !== undefined) {
-      client.isClaude3 = null;
+    if (client.isClaudeLatest !== undefined) {
+      client.isClaudeLatest = null;
     }
     if (client.useMessages !== undefined) {
       client.useMessages = null;
-    }
-    if (client.isLegacyOutput !== undefined) {
-      client.isLegacyOutput = null;
     }
     if (client.supportsCacheControl !== undefined) {
       client.supportsCacheControl = null;
@@ -172,9 +187,6 @@ function disposeClient(client) {
       client.isGenerativeModel = null;
     }
     // Properties specific to OpenAIClient
-    if (client.ChatGPTClient) {
-      client.ChatGPTClient = null;
-    }
     if (client.completionsUrl) {
       client.completionsUrl = null;
     }
@@ -223,68 +235,66 @@ function disposeClient(client) {
     if (client.maxResponseTokens) {
       client.maxResponseTokens = null;
     }
+    if (client.processMemory) {
+      client.processMemory = null;
+    }
+
     if (client.run) {
-      // Break circular references in run
       if (client.run.Graph) {
-        client.run.Graph.resetValues();
-        client.run.Graph.handlerRegistry = null;
-        client.run.Graph.runId = null;
-        client.run.Graph.tools = null;
-        client.run.Graph.signal = null;
-        client.run.Graph.config = null;
-        client.run.Graph.toolEnd = null;
-        client.run.Graph.toolMap = null;
-        client.run.Graph.provider = null;
-        client.run.Graph.streamBuffer = null;
-        client.run.Graph.clientOptions = null;
-        client.run.Graph.graphState = null;
-        if (client.run.Graph.boundModel?.client) {
-          client.run.Graph.boundModel.client = null;
+        if (typeof client.run.Graph.clearHeavyState === 'function') {
+          client.run.Graph.clearHeavyState();
+        } else {
+          client.run.Graph.resetValues();
         }
-        client.run.Graph.boundModel = null;
-        client.run.Graph.systemMessage = null;
-        client.run.Graph.reasoningKey = null;
-        client.run.Graph.messages = null;
-        client.run.Graph.contentData = null;
-        client.run.Graph.stepKeyIds = null;
-        client.run.Graph.contentIndexMap = null;
-        client.run.Graph.toolCallStepIds = null;
-        client.run.Graph.messageIdsByStepKey = null;
-        client.run.Graph.messageStepHasToolCalls = null;
-        client.run.Graph.prelimMessageIdsByStepKey = null;
-        client.run.Graph.currentTokenType = null;
-        client.run.Graph.lastToken = null;
-        client.run.Graph.tokenTypeSwitch = null;
-        client.run.Graph.indexTokenCountMap = null;
-        client.run.Graph.currentUsage = null;
-        client.run.Graph.tokenCounter = null;
-        client.run.Graph.maxContextTokens = null;
-        client.run.Graph.pruneMessages = null;
-        client.run.Graph.lastStreamCall = null;
-        client.run.Graph.startIndex = null;
+
+        if (client.run.Graph.agentContexts) {
+          client.run.Graph.agentContexts.clear();
+          client.run.Graph.agentContexts = null;
+        }
+
+        graphPropsToClean.forEach((prop) => {
+          if (client.run.Graph[prop] !== undefined) {
+            client.run.Graph[prop] = null;
+          }
+        });
+
         client.run.Graph = null;
       }
-      if (client.run.handlerRegistry) {
-        client.run.handlerRegistry = null;
-      }
+
       if (client.run.graphRunnable) {
-        if (client.run.graphRunnable.channels) {
-          client.run.graphRunnable.channels = null;
-        }
-        if (client.run.graphRunnable.nodes) {
-          client.run.graphRunnable.nodes = null;
-        }
-        if (client.run.graphRunnable.lc_kwargs) {
-          client.run.graphRunnable.lc_kwargs = null;
-        }
-        if (client.run.graphRunnable.builder?.nodes) {
-          client.run.graphRunnable.builder.nodes = null;
+        graphRunnablePropsToClean.forEach((prop) => {
+          if (client.run.graphRunnable[prop] !== undefined) {
+            client.run.graphRunnable[prop] = null;
+          }
+        });
+
+        if (client.run.graphRunnable.builder) {
+          if (client.run.graphRunnable.builder.nodes !== undefined) {
+            client.run.graphRunnable.builder.nodes = null;
+          }
           client.run.graphRunnable.builder = null;
         }
+
         client.run.graphRunnable = null;
       }
+
+      const runPropsToClean = [
+        'handlerRegistry',
+        'id',
+        'indexTokenCountMap',
+        'returnContent',
+        'tokenCounter',
+      ];
+
+      runPropsToClean.forEach((prop) => {
+        if (client.run[prop] !== undefined) {
+          client.run[prop] = null;
+        }
+      });
+
       client.run = null;
     }
+
     if (client.sendMessage) {
       client.sendMessage = null;
     }
@@ -337,51 +347,13 @@ function disposeClient(client) {
       }
     }
     client.options = null;
-  } catch (e) {
+  } catch {
     // Ignore errors during disposal
+  } finally {
+    logger.debug('[disposeClient] Client disposed');
   }
-}
-
-function processReqData(data = {}, context) {
-  let {
-    abortKey,
-    userMessage,
-    userMessagePromise,
-    responseMessageId,
-    promptTokens,
-    conversationId,
-    userMessageId,
-  } = context;
-  for (const key in data) {
-    if (key === 'userMessage') {
-      userMessage = data[key];
-      userMessageId = data[key].messageId;
-    } else if (key === 'userMessagePromise') {
-      userMessagePromise = data[key];
-    } else if (key === 'responseMessageId') {
-      responseMessageId = data[key];
-    } else if (key === 'promptTokens') {
-      promptTokens = data[key];
-    } else if (key === 'abortKey') {
-      abortKey = data[key];
-    } else if (!conversationId && key === 'conversationId') {
-      conversationId = data[key];
-    }
-  }
-  return {
-    abortKey,
-    userMessage,
-    userMessagePromise,
-    responseMessageId,
-    promptTokens,
-    conversationId,
-    userMessageId,
-  };
 }
 
 module.exports = {
   disposeClient,
-  requestDataMap,
-  clientRegistry,
-  processReqData,
 };

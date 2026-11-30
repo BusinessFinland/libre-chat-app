@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
 import { useClearConversationsMutation } from 'librechat-data-provider/react-query';
-import { Label, Button, OGDialog, OGDialogTrigger, Spinner } from '~/components';
-import { useLocalize, useNewConvo } from '~/hooks';
-import OGDialogTemplate from '~/components/ui/OGDialogTemplate';
+import {
+  OGDialogTemplate,
+  Label,
+  Button,
+  OGDialog,
+  OGDialogTrigger,
+  Spinner,
+} from '@librechat/client';
 import { clearAllConversationStorage } from '~/utils';
+import { useLocalize, useNewConvo } from '~/hooks';
 
 export const ClearChats = () => {
   const localize = useLocalize();
@@ -25,12 +31,12 @@ export const ClearChats = () => {
 
   return (
     <div className="flex items-center justify-between">
-      <Label className="font-light">{localize('com_nav_clear_all_chats')}</Label>
+      <Label id="clear-all-chats-label">{localize('com_nav_clear_all_chats')}</Label>
       <OGDialog open={open} onOpenChange={setOpen}>
         <OGDialogTrigger asChild>
           <Button
-            variant="destructive"
-            className="flex items-center justify-center rounded-lg transition-colors duration-200"
+            aria-labelledby="clear-all-chats-label"
+            variant="destructive-soft"
             onClick={() => setOpen(true)}
           >
             {localize('com_ui_delete')}
@@ -39,16 +45,16 @@ export const ClearChats = () => {
         <OGDialogTemplate
           showCloseButton={false}
           title={localize('com_nav_confirm_clear')}
-          className="max-w-[450px]"
+          className="max-w-[28.125rem]"
           main={
-            <Label className="text-left text-sm font-medium">
+            <Label className="break-words">
               {localize('com_nav_clear_conversation_confirm_message')}
             </Label>
           }
           selection={{
             selectHandler: clearConvos,
             selectClasses:
-              'bg-destructive text-white transition-all duration-200 hover:bg-destructive/80',
+              'bg-surface-destructive text-text-on-status transition-all duration-200 hover:bg-surface-destructive-hover',
             selectText: clearConvosMutation.isLoading ? <Spinner /> : localize('com_ui_delete'),
           }}
         />

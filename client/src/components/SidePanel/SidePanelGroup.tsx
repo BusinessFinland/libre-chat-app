@@ -1,152 +1,86 @@
-import { useState, useRef, useCallback, useEffect, useMemo, memo } from 'react';
-import throttle from 'lodash/throttle';
-import { useRecoilValue } from 'recoil';
-import { getConfigDefaults } from 'librechat-data-provider';
-import type { ImperativePanelHandle } from 'react-resizable-panels';
-import { ResizableHandleAlt, ResizablePanel, ResizablePanelGroup } from '~/components/ui/Resizable';
-import { useGetStartupConfig } from '~/data-provider';
-import { normalizeLayout } from '~/utils';
-import { useMediaQuery } from '~/hooks';
-import SidePanel from './SidePanel';
-import store from '~/store';
+import { useState, memo } from 'react';
+import { useDefaultLayout } from 'react-resizable-panels';
+import { ResizablePanel, ResizablePanelGroup } from '@librechat/client';
+import { ARTIFACTS_SHEET_MAX_WIDTH } from '~/utils/breakpoints';
+import useScaledMaxWidth from '~/hooks/useScaledMaxWidth';
+import useDirection from '~/hooks/Nav/useDirection';
+import ArtifactsPanel from './ArtifactsPanel';
+
+const PANEL_IDS_SINGLE = ['messages-view'];
+/** Keep the persisted id stable so existing artifact panel widths carry over. */
+const PANEL_IDS_SPLIT = ['messages-view', 'artifacts-panel'];
+const PANEL_IDS_SPLIT_RTL = ['artifacts-panel', 'messages-view'];
 
 interface SidePanelProps {
-  defaultLayout?: number[] | undefined;
-  defaultCollapsed?: boolean;
-  navCollapsedSize?: number;
-  fullPanelCollapse?: boolean;
-  artifacts?: React.ReactNode;
+  panel?: React.ReactNode;
   children: React.ReactNode;
 }
 
-const defaultMinSize = 20;
-const defaultInterface = getConfigDefaults().interface;
+const SidePanelGroup = memo(({ panel, children }: SidePanelProps) => {
+  const [shouldRenderPanel, setShouldRenderPanel] = useState(panel != null);
+  const isSmallScreen = useScaledMaxWidth(ARTIFACTS_SHEET_MAX_WIDTH);
+  /**
+   * react-resizable-panels reads drag deltas and arrow keys physically (a
+   * rightward drag always grows the first panel), so under RTL the group stays
+   * LTR and the panels are rendered in reverse: the artifacts panel lands on
+   * the inline-end side and every drag still moves the separator with the
+   * pointer. Each panel restores the document direction for its content. The
+   * library keys the saved layout by panel order, so RTL keeps its own widths.
+   */
+  const direction = useDirection();
+  const reversed = direction === 'rtl';
+  const splitIds = reversed ? PANEL_IDS_SPLIT_RTL : PANEL_IDS_SPLIT;
 
-const SidePanelGroup = ({
-  defaultLayout = [97, 3],
-  defaultCollapsed = false,
-  fullPanelCollapse = false,
-  navCollapsedSize = 3,
-  artifacts,
-  children,
-}: SidePanelProps) => {
-  const { data: startupConfig } = useGetStartupConfig();
-  const interfaceConfig = useMemo(
-    () => startupConfig?.interface ?? defaultInterface,
-    [startupConfig],
-  );
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: 'side-panel-layout',
+    panelIds: panel != null ? splitIds : PANEL_IDS_SINGLE,
+    storage: localStorage,
+  });
 
-  const panelRef = useRef<ImperativePanelHandle>(null);
-  const [minSize, setMinSize] = useState(defaultMinSize);
-  const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
-  const [fullCollapse, setFullCollapse] = useState(fullPanelCollapse);
-  const [collapsedSize, setCollapsedSize] = useState(navCollapsedSize);
+  const minSizeMain = panel != null ? '15' : '30';
 
-  const isSmallScreen = useMediaQuery('(max-width: 767px)');
-  const hideSidePanel = useRecoilValue(store.hideSidePanel);
-
-  const calculateLayout = useCallback(() => {
-    if (artifacts == null) {
-      const navSize = defaultLayout.length === 2 ? defaultLayout[1] : defaultLayout[2];
-      return [100 - navSize, navSize];
-    } else {
-      const navSize = 0;
-      const remainingSpace = 100 - navSize;
-      const newMainSize = Math.floor(remainingSpace / 2);
-      const artifactsSize = remainingSpace - newMainSize;
-      return [newMainSize, artifactsSize, navSize];
-    }
-  }, [artifacts, defaultLayout]);
-
-  const currentLayout = useMemo(() => normalizeLayout(calculateLayout()), [calculateLayout]);
-
-  const throttledSaveLayout = useCallback(
-    throttle((sizes: number[]) => {
-      const normalizedSizes = normalizeLayout(sizes);
-      localStorage.setItem('react-resizable-panels:layout', JSON.stringify(normalizedSizes));
-    }, 350),
-    [],
-  );
-
-  useEffect(() => {
-    if (isSmallScreen) {
-      setIsCollapsed(true);
-      setCollapsedSize(0);
-      setMinSize(defaultMinSize);
-      setFullCollapse(true);
-      localStorage.setItem('fullPanelCollapse', 'true');
-      panelRef.current?.collapse();
-      return;
-    } else {
-      setIsCollapsed(defaultCollapsed);
-      setCollapsedSize(navCollapsedSize);
-      setMinSize(defaultMinSize);
-    }
-  }, [isSmallScreen, defaultCollapsed, navCollapsedSize, fullPanelCollapse]);
-
-  const minSizeMain = useMemo(() => (artifacts != null ? 15 : 30), [artifacts]);
+  const panels = [
+    <ResizablePanel
+      key="messages"
+      defaultSize="50"
+      minSize={minSizeMain}
+      id="messages-view"
+      dir={direction}
+    >
+      {children}
+    </ResizablePanel>,
+    !isSmallScreen && (
+      <ArtifactsPanel
+        key="artifacts"
+        panel={panel}
+        minSizeMain={minSizeMain}
+        shouldRender={shouldRenderPanel}
+        onRenderChange={setShouldRenderPanel}
+        reversed={reversed}
+      />
+    ),
+  ];
 
   return (
     <>
-      <ResizablePanelGroup
-        direction="horizontal"
-        onLayout={(sizes) => throttledSaveLayout(sizes)}
-        className="transition-width relative h-full w-full flex-1 overflow-auto bg-presentation"
-      >
-        <ResizablePanel
-          defaultSize={currentLayout[0]}
-          minSize={minSizeMain}
-          order={1}
-          id="messages-view"
+      {/* The surface behind the panels is this group's host, not the group
+          primitive: the resizer owns its own chrome, and the caller owns the
+          backdrop the panels sit on. */}
+      <div className="relative min-w-0 flex-1">
+        <ResizablePanelGroup
+          orientation="horizontal"
+          defaultLayout={defaultLayout}
+          onLayoutChanged={onLayoutChanged}
+          dir="ltr"
         >
-          {children}
-        </ResizablePanel>
-        {artifacts != null && (
-          <>
-            <ResizableHandleAlt withHandle className="ml-3 bg-border-medium text-text-primary" />
-            <ResizablePanel
-              defaultSize={currentLayout[1]}
-              minSize={minSizeMain}
-              order={2}
-              id="artifacts-panel"
-            >
-              {artifacts}
-            </ResizablePanel>
-          </>
-        )}
-        {!hideSidePanel && interfaceConfig.sidePanel === true && (
-          <SidePanel
-            panelRef={panelRef}
-            minSize={minSize}
-            setMinSize={setMinSize}
-            isCollapsed={isCollapsed}
-            setIsCollapsed={setIsCollapsed}
-            collapsedSize={collapsedSize}
-            setCollapsedSize={setCollapsedSize}
-            fullCollapse={fullCollapse}
-            setFullCollapse={setFullCollapse}
-            defaultSize={currentLayout[currentLayout.length - 1]}
-            hasArtifacts={artifacts != null}
-            interfaceConfig={interfaceConfig}
-          />
-        )}
-      </ResizablePanelGroup>
-      <button
-        aria-label="Close right side panel"
-        className={`nav-mask ${!isCollapsed ? 'active' : ''}`}
-        onClick={() => {
-          setIsCollapsed(() => {
-            localStorage.setItem('fullPanelCollapse', 'true');
-            setFullCollapse(true);
-            setCollapsedSize(0);
-            setMinSize(0);
-            return false;
-          });
-          panelRef.current?.collapse();
-        }}
-      />
+          {reversed ? panels.reverse() : panels}
+        </ResizablePanelGroup>
+      </div>
+      {panel != null && isSmallScreen && <div className="fixed inset-0 z-[100]">{panel}</div>}
     </>
   );
-};
+});
 
-export default memo(SidePanelGroup);
+SidePanelGroup.displayName = 'SidePanelGroup';
+
+export default SidePanelGroup;

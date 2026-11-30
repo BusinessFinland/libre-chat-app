@@ -1,107 +1,39 @@
-import { useState } from 'react';
-import * as AccordionPrimitive from '@radix-ui/react-accordion';
-import type { NavLink, NavProps } from '~/common';
-import { Accordion, AccordionItem, AccordionContent } from '~/components/ui/Accordion';
-import { TooltipAnchor, Button } from '~/components';
+import { Suspense } from 'react';
+import { Spinner } from '@librechat/client';
+import { EModelEndpoint } from 'librechat-data-provider';
+import type { NavLink } from '~/common';
+import { useActivePanel, resolveActivePanel } from '~/Providers';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
-export default function Nav({ links, isCollapsed, resize, defaultActive }: NavProps) {
+/** Panels load on first open; on a slow link the fetch would otherwise leave the panel blank. */
+function PanelLoading() {
   const localize = useLocalize();
-  const [active, _setActive] = useState<string | undefined>(defaultActive);
-  const getVariant = (link: NavLink) => (link.id === active ? 'default' : 'ghost');
+  return (
+    <div role="status" className="text-text-secondary flex flex-1 items-center justify-center py-8">
+      <Spinner size={20} />
+      <span className="sr-only">{localize('com_ui_loading')}</span>
+    </div>
+  );
+}
 
-  const setActive = (id: string) => {
-    localStorage.setItem('side:active-panel', id + '');
-    _setActive(id);
-  };
-
+export default function Nav({ links }: { links: NavLink[] }) {
+  const { active } = useActivePanel();
+  const effectiveActive = resolveActivePanel(active, links);
   return (
     <div
-      data-collapsed={isCollapsed}
-      className="bg-token-sidebar-surface-primary hide-scrollbar group flex-shrink-0 overflow-x-hidden"
+      className={cn(
+        'text-text-primary flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto',
+        /* The builder grows and shrinks as sections open; reserving the scrollbar's band keeps the
+           column from losing its width in one step the moment the scrollbar appears. */
+        effectiveActive === EModelEndpoint.agents && 'scrollbar-gutter-stable',
+      )}
     >
-      <div className="h-full">
-        <div className="flex h-full min-h-0 flex-col">
-          <div className="flex h-full min-h-0 flex-col opacity-100 transition-opacity">
-            <div className="scrollbar-trigger relative h-full w-full flex-1 items-start border-white/20">
-              <div className="flex h-full w-full flex-col gap-1 px-3 py-2.5 group-[[data-collapsed=true]]:items-center group-[[data-collapsed=true]]:justify-center group-[[data-collapsed=true]]:px-2">
-                {links.map((link, index) => {
-                  const variant = getVariant(link);
-                  return isCollapsed ? (
-                    <TooltipAnchor
-                      description={localize(link.title)}
-                      side="left"
-                      key={`nav-link-${index}`}
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={(e) => {
-                            if (link.onClick) {
-                              link.onClick(e);
-                              setActive('');
-                              return;
-                            }
-                            setActive(link.id);
-                            resize && resize(25);
-                          }}
-                        >
-                          <link.icon className="h-4 w-4 text-text-secondary" />
-                          <span className="sr-only">{localize(link.title)}</span>
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <Accordion
-                      key={index}
-                      type="single"
-                      value={active}
-                      onValueChange={setActive}
-                      collapsible
-                    >
-                      <AccordionItem value={link.id} className="w-full border-none">
-                        <AccordionPrimitive.Header asChild>
-                          <AccordionPrimitive.Trigger asChild>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="w-full justify-start bg-transparent text-text-secondary data-[state=open]:bg-surface-secondary data-[state=open]:text-text-primary"
-                              onClick={(e) => {
-                                if (link.onClick) {
-                                  link.onClick(e);
-                                  setActive('');
-                                }
-                              }}
-                            >
-                              <link.icon className="mr-2 h-4 w-4" />
-                              {localize(link.title)}
-                              {link.label != null && link.label && (
-                                <span
-                                  className={cn(
-                                    'ml-auto opacity-100 transition-all duration-300 ease-in-out',
-                                    variant === 'default' ? 'text-text-primary' : '',
-                                  )}
-                                >
-                                  {link.label}
-                                </span>
-                              )}
-                            </Button>
-                          </AccordionPrimitive.Trigger>
-                        </AccordionPrimitive.Header>
-
-                        <AccordionContent className="w-full text-text-primary">
-                          {link.Component && <link.Component />}
-                        </AccordionContent>
-                      </AccordionItem>
-                    </Accordion>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <Suspense fallback={<PanelLoading />}>
+        {links.map((link) =>
+          link.id === effectiveActive && link.Component ? <link.Component key={link.id} /> : null,
+        )}
+      </Suspense>
     </div>
   );
 }

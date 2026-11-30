@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { TooltipAnchor } from '@librechat/client';
 import { Transition } from 'react-transition-group';
 import { Constants } from 'librechat-data-provider';
-import { TooltipAnchor } from '~/components/ui';
 import { useLocalize } from '~/hooks';
 
 interface AssistantConversationStartersProps {
@@ -36,11 +36,6 @@ const AssistantConversationStarters: React.FC<AssistantConversationStartersProps
     const newValues = field.value.filter((_, i) => i !== index);
     field.onChange(newValues);
   };
-  const defaultStyle = {
-    transition: 'opacity 200ms ease-in-out',
-    opacity: 0,
-  };
-
   const triggerShake = (element: HTMLElement) => {
     element.classList.remove('shake');
     void element.offsetWidth;
@@ -50,14 +45,11 @@ const AssistantConversationStarters: React.FC<AssistantConversationStartersProps
     }, 200);
   };
 
-  const transitionStyles = {
-    entering: { opacity: 1 },
-    entered: { opacity: 1 },
-    exiting: { opacity: 0 },
-    exited: { opacity: 0 },
-  };
-
   const hasReachedMax = field.value.length >= Constants.MAX_CONVO_STARTERS;
+
+  const addConversationStarterLabel = hasReachedMax
+    ? localize('com_assistants_max_starters_reached')
+    : localize('com_ui_add');
 
   return (
     <div className="relative">
@@ -71,7 +63,7 @@ const AssistantConversationStarters: React.FC<AssistantConversationStartersProps
             ref={(el) => (inputRefs.current[0] = el)}
             value={newStarter}
             maxLength={64}
-            className={`${inputClass} pr-10`}
+            className={`${inputClass} pe-10`}
             type="text"
             placeholder={
               hasReachedMax
@@ -99,25 +91,21 @@ const AssistantConversationStarters: React.FC<AssistantConversationStartersProps
             {(state: string) => (
               <div
                 ref={nodeRef}
-                style={{
-                  ...defaultStyle,
-                  ...transitionStyles[state as keyof typeof transitionStyles],
-                  transition: state === 'entering' ? 'none' : defaultStyle.transition,
-                }}
-                className="absolute right-1 top-1"
+                className={`absolute inset-e-1 top-1 ${
+                  state === 'entering'
+                    ? 'transition-none'
+                    : 'transition-opacity duration-200 ease-in-out'
+                } ${state === 'entering' || state === 'entered' ? 'opacity-100' : 'opacity-0'}`}
               >
                 <TooltipAnchor
                   side="top"
-                  description={
-                    hasReachedMax
-                      ? localize('com_assistants_max_starters_reached')
-                      : localize('com_ui_add')
-                  }
-                  className="flex size-7 items-center justify-center rounded-lg transition-colors duration-200 hover:bg-surface-hover"
+                  description={addConversationStarterLabel}
+                  aria-label={addConversationStarterLabel}
+                  className="hover:bg-surface-hover flex size-7 items-center justify-center rounded-lg transition-colors duration-200"
                   onClick={handleAddStarter}
                   disabled={hasReachedMax}
                 >
-                  <Plus className="size-4" />
+                  <Plus className="size-4" aria-hidden="true" />
                 </TooltipAnchor>
               </div>
             )}
@@ -133,17 +121,18 @@ const AssistantConversationStarters: React.FC<AssistantConversationStartersProps
                 newValue[index] = e.target.value;
                 field.onChange(newValue);
               }}
-              className={`${inputClass} pr-10`}
+              className={`${inputClass} pe-10`}
               type="text"
               maxLength={64}
             />
             <TooltipAnchor
               side="top"
               description={localize('com_ui_delete')}
-              className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-lg transition-colors duration-200 hover:bg-surface-hover"
+              aria-label={localize('com_ui_delete')}
+              className="hover:bg-surface-hover absolute inset-e-1 top-1 flex size-7 items-center justify-center rounded-lg transition-colors duration-200"
               onClick={() => handleDeleteStarter(index)}
             >
-              <X className="size-4" />
+              <X className="size-4" aria-hidden="true" />
             </TooltipAnchor>
           </div>
         ))}

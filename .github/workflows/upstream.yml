@@ -180,13 +180,15 @@ jobs:
           git fetch --no-tags "https://github.com/$repo.git" "refs/tags/$VERSION:refs/tags/$VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git merge --no-ff --no-commit "$VERSION" > merge.log 2>&1; then
+          # .github stays ours (tools/upstream/merge.sh says why).
+          rc=0
+          tools/upstream/merge.sh "$VERSION" || rc=$?
+          if [ $rc -eq 2 ]; then exit 1; fi
+          if [ $rc -eq 0 ]; then
             echo "result=clean" >> "$GITHUB_OUTPUT"
             echo "count=0" >> "$GITHUB_OUTPUT"
-            : > conflicts.txt
             echo "Merging $VERSION into main: clean" >> "$GITHUB_STEP_SUMMARY"
           else
-            git diff --name-only --diff-filter=U > conflicts.txt
             n=$(wc -l < conflicts.txt | tr -d ' ')
             echo "result=conflict" >> "$GITHUB_OUTPUT"
             echo "count=$n" >> "$GITHUB_OUTPUT"
@@ -249,7 +251,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -C "$branch"
-          git merge --no-ff --no-edit -m "upstream: merge LibreChat $VERSION" "$VERSION"
+          tools/upstream/merge.sh "$VERSION" # clean: merge-check said so
+          git commit -q --no-edit -m "upstream: merge LibreChat $VERSION"
           jq --arg v "$VERSION" '.version = $v' .github/upstream.json > "$RUNNER_TEMP/u.json"
           mv "$RUNNER_TEMP/u.json" .github/upstream.json
           git commit -am "upstream: LibreChat $old -> $VERSION" \

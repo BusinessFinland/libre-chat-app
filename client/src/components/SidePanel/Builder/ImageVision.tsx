@@ -1,7 +1,7 @@
-import { useFormContext, Controller } from 'react-hook-form';
+import { Checkbox } from '@librechat/client';
 import { Capabilities } from 'librechat-data-provider';
+import { useFormContext, Controller } from 'react-hook-form';
 import type { AssistantForm } from '~/common';
-import { Checkbox, QuestionMark } from '~/components/ui';
 import { useLocalize } from '~/hooks';
 
 export default function ImageVision() {
@@ -19,13 +19,15 @@ export default function ImageVision() {
             {...field}
             checked={field.value}
             onCheckedChange={field.onChange}
-            className="relative float-left  mr-2 inline-flex h-4 w-4 cursor-pointer"
+            className="relative float-start me-2 inline-flex cursor-pointer"
             value={field.value.toString()}
+            aria-labelledby={Capabilities.image_vision}
           />
         )}
       />
       <label
-        className="form-check-label text-token-text-primary w-full cursor-pointer"
+        id={Capabilities.image_vision}
+        className="form-check-label text-text-primary w-full cursor-pointer"
         htmlFor={Capabilities.image_vision}
         onClick={() =>
           setValue(Capabilities.image_vision, !getValues(Capabilities.image_vision), {

@@ -5,6 +5,7 @@ export interface IKey extends Document {
   name: string;
   value: string;
   expiresAt?: Date;
+  tenantId?: string;
 }
 
 const keySchema: Schema<IKey> = new Schema({
@@ -24,8 +25,14 @@ const keySchema: Schema<IKey> = new Schema({
   expiresAt: {
     type: Date,
   },
+  tenantId: {
+    type: String,
+    index: true,
+  },
 });
 
 keySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+/** Not unique: legacy databases can hold duplicate rows for one user and key name. */
+keySchema.index({ userId: 1, name: 1, tenantId: 1 });
 
 export default keySchema;

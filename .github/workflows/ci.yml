@@ -47,22 +47,25 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 20
+          # The Node version upstream builds with, so it moves with each merge.
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run build:data-provider
-      - run: npm run build:mcp
       - run: npm run build:data-schemas
+      - run: npm run build:api
       - name: Test fixtures
         run: |
           mkdir -p api/data && echo '{}' > api/data/auth.json
           cp api/test/.env.test.example api/test/.env.test
       - name: api
-        run: cd api && npm run test:ci
+        run: npm run test:api
+      - name: packages/api
+        run: npm run test:packages:api
       - name: data-provider
-        run: cd packages/data-provider && npm run test:ci
-      - name: mcp
-        run: cd packages/mcp && npm run test:ci
+        run: npm run test:packages:data-provider
+      - name: data-schemas
+        run: npm run test:packages:data-schemas
 
   frontend:
     name: frontend unit tests
@@ -74,12 +77,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 20
+          # The Node version upstream builds with, so it moves with each merge.
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run frontend:ci
       - name: client
-        run: cd client && npm run test:ci
+        run: npm run test:client
 
   image:
     name: image build

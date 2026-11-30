@@ -1,5 +1,7 @@
 require('../config/credentials');
 
+const telemetry = require('./telemetry');
+
 // Container Apps (until the AKS cutover): derive DOMAIN_CLIENT/DOMAIN_SERVER
 // from the revision hostname when they are not set. AKS sets both explicitly.
 if (process.env.CONTAINER_APP_ENV_DNS_SUFFIX && process.env.CONTAINER_APP_HOSTNAME) {
@@ -13,7 +15,6 @@ if (process.env.CONTAINER_APP_ENV_DNS_SUFFIX && process.env.CONTAINER_APP_HOSTNA
   }
 }
 
-const telemetry = require('./telemetry');
 const fs = require('fs');
 const path = require('path');
 require('module-alias')({ base: path.resolve(__dirname, '..') });

@@ -79,3 +79,22 @@ div:has(> img[src='assets/logo.svg']) {
 .dark img[src='assets/logo.svg'] {
   filter: brightness(0) invert(1);
 }
+
+/* The sign-in button (SocialButton, data-testid="openid"): BF's primary action,
+ * white on BF blue, as the design's call-to-action buttons. */
+a[data-testid='openid'] {
+  background-color: rgb(var(--bf-blue));
+  border-color: rgb(var(--bf-blue));
+  color: #fff;
+  font-weight: 600;
+  justify-content: center;
+}
+a[data-testid='openid']:hover,
+a[data-testid='openid']:focus-visible {
+  background-color: rgb(0 38 120); /* #002678 */
+  border-color: rgb(0 38 120);
+}
+a[data-testid='openid'] svg,
+a[data-testid='openid'] img {
+  filter: brightness(0) invert(1);
+}

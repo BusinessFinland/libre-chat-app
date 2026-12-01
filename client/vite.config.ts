@@ -164,11 +164,12 @@ export default defineConfig(({ command }) => ({
       },
       includeAssets: [],
       manifest: {
-        name: 'LibreChat',
-        short_name: 'LibreChat',
+        // Business Finland (BF fork): name, BF blue and white.
+        name: 'BF AI Chat',
+        short_name: 'BF AI Chat',
         display: 'standalone',
-        background_color: '#000000',
-        theme_color: '#009688',
+        background_color: '#ffffff',
+        theme_color: '#0033A0',
         icons: [
           {
             src: 'assets/favicon-32x32.png',

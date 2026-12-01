@@ -98,3 +98,42 @@ a[data-testid='openid'] svg,
 a[data-testid='openid'] img {
   filter: brightness(0) invert(1);
 }
+
+/* A BF-blue band along the top of every page, as the BF design's header bar,
+ * kept thin so it never covers LibreChat's own header controls. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: rgb(var(--bf-blue));
+  z-index: 1000;
+  pointer-events: none;
+}
+
+/* The landing greeting (SplitText's .split-parent, used only there): BF's
+ * display face in BF blue, like the headings. */
+.split-parent {
+  font-family: 'Finlandica', var(--theme-font-family, ui-sans-serif, system-ui, sans-serif);
+  font-weight: 700;
+  color: rgb(var(--bf-blue));
+}
+.dark .split-parent {
+  color: rgb(var(--bf-blue-light));
+}
+
+/* The model selector (data-testid also used by LibreChat's keyboard shortcut):
+ * BF blue outline and text, light-blue fill. */
+[data-testid='model-selector-button'] {
+  border-color: rgb(var(--bf-blue));
+  color: rgb(var(--bf-blue));
+  background-color: rgb(237 242 255); /* #EDF2FF */
+}
+[data-testid='model-selector-button']:hover {
+  background-color: rgb(220 238 254); /* #DCEEFE */
+}
+.dark [data-testid='model-selector-button'] {
+  border-color: rgb(var(--bf-blue-light));
+  color: rgb(var(--bf-blue-light));
+  background-color: rgb(20 40 96); /* #142860 */
+}

@@ -69,3 +69,13 @@ h3 {
 .dark h3 {
   color: rgb(var(--bf-blue-light));
 }
+
+/* The BF wordmark on the sign-in page (assets/logo.svg): taller than LibreChat's
+ * square mark needs, and white on dark. */
+div:has(> img[src='assets/logo.svg']) {
+  height: 3.5rem;
+  margin-top: 2rem;
+}
+.dark img[src='assets/logo.svg'] {
+  filter: brightness(0) invert(1);
+}
